@@ -2,8 +2,15 @@
 // parts are pivot groups animated in code: idle / run / dash lean / jump / attack poses.
 // Toon Lambert materials + BackSide outline shells on main parts.
 import * as THREE from 'three';
-import { groundHeightAt, collidesAt, WORLD_SIZE } from './world.js?v=8';
-import { audio } from './audio.js?v=8';
+import { groundHeightAt, collidesAt, WORLD_SIZE } from './world.js?v=9';
+import { audio } from './audio.js?v=9';
+
+// Player hurtbox (round-9): ONE consistent cylinder used by every
+// enemy-side damage test (enemy melee strikes, Ilgar bombs, hostile
+// projectiles) — radius 0.55, height 1.7. Mirrored in enemies.js.
+export const PLAYER_HURT_R = 0.55;
+export const PLAYER_HURT_H = 1.7;
+const GRASS_PAD_GEO = new THREE.BoxGeometry(1.15, 0.07, 1.15); // shared: Grasshopper pads
 
 const _grad = (() => { const t = new THREE.DataTexture(new Uint8Array([100, 165, 225, 255]), 4, 1, THREE.RedFormat); t.minFilter = t.magFilter = THREE.NearestFilter; t.needsUpdate = true; return t; })();
 const M = (c, o = {}) => new THREE.MeshToonMaterial({ color: c, gradientMap: _grad, ...o });
@@ -122,6 +129,17 @@ export class Player {
     // Bagworm cloak mesh (toggled visual)
     this.cloak = new THREE.Mesh(new THREE.ConeGeometry(0.55, 1.7, 10, 1, true), new THREE.MeshLambertMaterial({ color: 0xd8dde2, transparent: true, opacity: 0.92, side: THREE.DoubleSide }));
     this.cloak.position.y = 1.05; this.cloak.visible = false; this.group.add(this.cloak);
+    // F9 debug hurtbox: wireframe cylinder matching PLAYER_HURT_R/H.
+    this.hurtR = PLAYER_HURT_R; this.hurtH = PLAYER_HURT_H;
+    this.debugBox = new THREE.Mesh(
+      new THREE.CylinderGeometry(PLAYER_HURT_R, PLAYER_HURT_R, PLAYER_HURT_H, 14, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0x40c8ff, wireframe: true, transparent: true, opacity: 0.85, depthTest: false })
+    );
+    this.debugBox.position.y = PLAYER_HURT_H / 2; this.debugBox.visible = false;
+    this.group.add(this.debugBox);
+    this.grassPads = []; // live Grasshopper pads {m, life} — faded in update()
+    this.squashT = 0;    // landing squash timer (round-9 anim)
+    this.attackT = 1e9; this.attackDur = 0.34; // attack anticipation/follow-through clock (round-9 anim)
     this.reset(new THREE.Vector3(0, 0, 14));
     this.maxHp = 100; this.maxTrion = 100;
     this.hp = this.maxHp; this.trion = this.maxTrion;
@@ -129,10 +147,13 @@ export class Player {
     this.iframes = 0; this.hurtCd = 0; this.shielding = false;
     this.attackPose = 0; this.attackSide = 1;
   }
+  setHitboxDebug(on) { if (this.debugBox) this.debugBox.visible = on; }
   reset(pos) {
     this.group.position.copy(pos);
     this.vel = new THREE.Vector3(); this.yaw = Math.PI; this.onGround = true;
     this.jumps = 0; this.dashCd = 0; this.dashTime = 0; this.grassCd = 0; this.runPhase = 0; this.iframes = 0; this.hurtCd = 0; this.shielding = false;
+    this.squashT = 0; this.attackT = 1e9; this.group.scale.set(1, 1, 1);
+    if (this.grassPads) { for (const gp of this.grassPads) if (gp.m.parent) gp.m.parent.remove(gp.m); this.grassPads = []; }
     if (this.hp !== undefined) { this.hp = this.maxHp; this.trion = this.maxTrion; this.burst = 0; this.combo = 0; }
   }
   get pos() { return this.group.position; }
@@ -162,13 +183,22 @@ export class Player {
     setTimeout(() => this.effects.afterimage(this.group, 0x3fb9ff), 60);
     audio.dash();
   }
+  // Grasshopper pad (round-9, anime: the pads are BLUE floating
+  // platforms, one-use, fading right after the bounce — round-8 had a
+  // green cylinder on a wall-clock timer). Flat glowing square plate,
+  // faded/sunk over 0.38s of game time in update().
+  spawnGrassPad(s = 1) {
+    const pad = new THREE.Mesh(GRASS_PAD_GEO, new THREE.MeshBasicMaterial({ color: 0x53d9ff, transparent: true, opacity: 0.95 }));
+    pad.scale.setScalar(s);
+    pad.position.set(this.pos.x, this.pos.y + 0.35, this.pos.z);
+    (this.group.parent || this.group).add(pad);
+    this.grassPads.push({ m: pad, life: 0.38, maxLife: 0.38 });
+  }
   tryGrasshopper() {
     if (this.grassCd > 0 || !this.spendTrion(6)) return;
     this.grassCd = 1.6; this.vel.y = 13.5; this.jumps = 1; this.onGround = false;
-    const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.08, 6), new THREE.MeshBasicMaterial({ color: 0x7dffb0, transparent: true, opacity: 0.9 }));
-    pad.position.copy(this.pos).y += 0.4; this.group.parent.add(pad);
-    setTimeout(() => this.group.parent.remove(pad), 350);
-    this.effects.ring(this.pos, 0x7dffb0, 1.6); audio.jump();
+    this.spawnGrassPad(1);
+    this.effects.ring(this.pos, 0x53d9ff, 1.6); audio.jump();
   }
   update(dt, input, camYaw) {
     const speedBase = this.dashTime > 0 ? 0 : 8.6;
@@ -206,14 +236,22 @@ export class Player {
     if (!collidesAt(p.x, nz, p.y)) p.z = THREE.MathUtils.clamp(nz, -104, 104);
     if (p.y < -8) { p.set(0, 0, 14); this.vel.set(0, 0, 0); } // fell out of the world: respawn at plaza
     p.y += this.vel.y * dt;
+    const wasGround = this.onGround, vyBefore = this.vel.y;
     const g = groundHeightAt(p.x, p.z, p.y + 0.6);
-    if (p.y <= g) { p.y = g; this.vel.y = 0; this.onGround = true; this.jumps = 0; } else if (p.y > g + 0.05) this.onGround = false;
+    if (p.y <= g) { p.y = g; this.vel.y = 0; this.onGround = true; this.jumps = 0; if (!wasGround && vyBefore < -8) this.squashT = 0.12; } // hard landing -> squash (round-9 anim)
+    else if (p.y > g + 0.05) this.onGround = false;
+    // Grasshopper pads: fade + sink, then remove (game-time, not wall-clock)
+    for (let i = this.grassPads.length - 1; i >= 0; i--) {
+      const gp = this.grassPads[i]; gp.life -= dt;
+      if (gp.life <= 0) { if (gp.m.parent) gp.m.parent.remove(gp.m); gp.m.material.dispose(); this.grassPads.splice(i, 1); continue; }
+      gp.m.material.opacity = 0.95 * (gp.life / gp.maxLife); gp.m.position.y -= dt * 0.35;
+    }
     this.group.rotation.y = this.yaw;
     this.animate(dt, moving, input);
   }
   jump() {
     if (this.onGround) { this.vel.y = 11.4; this.jumps = 1; this.onGround = false; audio.jump(); this.effects.ring(this.pos, 0x9fe8ff, 1.1); }
-    else if (this.jumps < 2) { this.vel.y = 10.4; this.jumps = 2; audio.jump(); this.effects.burst(this.pos.clone(), 0x9fe8ff, 7, 2, 0.35, 0); }
+    else if (this.jumps < 2) { this.vel.y = 10.4; this.jumps = 2; audio.jump(); this.spawnGrassPad(0.8); this.effects.burst(this.pos.clone(), 0x53d9ff, 7, 2, 0.35, 0); } // double jump bounces off a Grasshopper pad (anime)
   }
   animate(dt, moving, input) {
     const m = this.model, t = performance.now() / 1000;
@@ -223,13 +261,20 @@ export class Player {
     const ph = this.runPhase;
     m.legL.rotation.x = moving || hSpeed > 0.6 ? Math.sin(ph) * swing : 0;
     m.legR.rotation.x = moving || hSpeed > 0.6 ? Math.sin(ph + Math.PI) * swing : 0;
-    // attack pose overrides right arm (set by triggers via this.attackPose 0..1 timer)
-    if (this.attackPose > 0) {
-      this.attackPose = Math.max(0, this.attackPose - dt * 3.4);
-      const k = Math.sin(this.attackPose * Math.PI);
-      m.armR.rotation.x = -2.1 * k * this.attackSide; m.armR.rotation.z = -0.7 * k * this.attackSide;
-      m.armL.rotation.x = 0.8 * k;
-      m.torso.rotation.y = 0.5 * k * this.attackSide;
+    // Attack pose (round-9 anim): anticipation -> strike -> follow-through,
+    // driven by attackT/attackDur (set by triggers.attack/skill). The first
+    // ~18% (~60ms) winds the arm BACK, then an ease-out swing drives it
+    // through, and the torso twist overshoots into the follow-through.
+    if (this.attackT < this.attackDur) {
+      this.attackT += dt;
+      const u = Math.min(1, this.attackT / this.attackDur), side = this.attackSide;
+      let armX, armZ, twist, strikeK;
+      if (u < 0.18) { const w = u / 0.18, e = w * w; armX = 0.85 * e * side; armZ = 0.55 * e * side; twist = -0.3 * e * side; strikeK = 0; }
+      else { const s = (u - 0.18) / 0.82, e = 1 - Math.pow(1 - s, 3); armX = (0.85 - 3.1 * e) * side; armZ = (0.55 - 1.35 * e) * side; twist = (-0.3 + 0.95 * e) * side; strikeK = e; }
+      m.armR.rotation.x = armX; m.armR.rotation.z = armZ;
+      m.armL.rotation.x = -0.9 * strikeK;
+      m.torso.rotation.y = twist;
+      this.attackPose = 1 - u; // legacy mirror for any other reader
     } else {
       m.armL.rotation.x = moving ? Math.sin(ph + Math.PI) * swing * 0.8 : Math.sin(t * 1.7) * 0.05;
       m.armR.rotation.x = moving ? Math.sin(ph) * swing * 0.8 : Math.sin(t * 1.7 + 1) * 0.05;
@@ -240,6 +285,12 @@ export class Player {
     const targetPitch = this.dashTime > 0 ? 0.42 : (!this.onGround ? (this.vel.y > 0 ? -0.12 : 0.18) : Math.min(0.3, hSpeed * 0.02));
     m.hips.rotation.x += (targetPitch - m.hips.rotation.x) * Math.min(1, dt * 10);
     m.hips.position.y = 1.04 + (this.onGround && hSpeed < 0.5 ? Math.sin(t * 1.7) * 0.02 : 0);
+    // Run lean (round-9 anim): torso pitches forward with speed (arms
+    // already swing in the branches above); eases back at idle.
+    const runLean = (moving || hSpeed > 0.6) ? Math.min(0.22, hSpeed * 0.02) : 0;
+    m.torso.rotation.x += (runLean - m.torso.rotation.x) * Math.min(1, dt * 8);
+    // Landing squash: scale y dips to ~0.93 and recovers over 0.12s.
+    if (this.squashT > 0) { this.squashT -= dt; const k = Math.max(0, this.squashT / 0.12); this.group.scale.set(1 + 0.035 * k, 1 - 0.07 * k, 1 + 0.035 * k); if (this.squashT <= 0) this.group.scale.set(1, 1, 1); }
     m.head.rotation.x = this.onGround ? 0 : THREE.MathUtils.clamp(-this.vel.y * 0.012, -0.25, 0.3);
     // iframe flicker
     this.group.visible = !(this.iframes > 0.28 && ((t * 24) | 0) % 2 === 0);

@@ -1,8 +1,17 @@
 // enemies.js — Procedural Trion soldiers with distinct silhouettes + AI.
 // Marmod (burrow melee) / Bamster (charge) / Ilgar (flying bomber) / Rabbit (boss).
 import * as THREE from 'three';
-import { audio } from './audio.js?v=8';
-import { groundHeightAt } from './world.js?v=8';
+import { audio } from './audio.js?v=9';
+import { groundHeightAt, getColliders } from './world.js?v=9';
+
+// Player hurtbox (round-9): ONE consistent cylinder for every enemy-side
+// damage test — radius 0.55, height 1.7 (see player.js PLAYER_HURT_R/H).
+export const PLAYER_HURT_R = 0.55;
+export const PLAYER_HURT_H = 1.7;
+// F9 debug: visible wireframe hurtbox cylinders (main.js toggles this).
+let HITBOX_DEBUG = false;
+const DEBUG_ENEMIES = new Set();
+export function setHitboxDebug(on) { HITBOX_DEBUG = on; for (const e of DEBUG_ENEMIES) if (e.debugBox) e.debugBox.visible = on; }
 
 let NEXT_ID = 1;
 const _grad = (() => { const t = new THREE.DataTexture(new Uint8Array([100, 165, 225, 255]), 4, 1, THREE.RedFormat); t.minFilter = t.magFilter = THREE.NearestFilter; t.needsUpdate = true; return t; })();
@@ -39,16 +48,35 @@ export class Enemy {
     // ilgar 6dmg/3.6s ≈1.7 (telegraphed, avoidable), rabbit slash 12dmg/1.5s.
     // Combined with the 1-attacker engagement token (see update()), an idle
     // new player survives ~90s; a fighting player kills a marmod in ~4 hits.
+    // hurtR / hurtH / hurtBaseY (round-9 hitbox overhaul): the explicit
+    // hurtbox cylinder, derived from each model's ACTUAL dimensions —
+    // marmod: low wide dome (body sphere r0.85 scaled 1.15/0.78/1.3, top
+    // ~1.3) -> R1.05 H1.35. bamster: body box 2.6x1.7x3.6 + head/horn,
+    // top ~2.9 -> R1.9 H2.9. ilgar: flying — core hangs ~1.1 below the
+    // group origin, wing plane at origin -> R2.0, base -1.1, H1.6.
+    // rabbit: slim 3m humanoid (torso half-width ~0.5, arms at ±0.68,
+    // head top ~3.2; the old radius 1.35 made it hittable from absurd
+    // range) -> R0.75 H3.2. `radius` stays as the movement/separation
+    // radius only; ALL damage tests use hurt*.
     const stats = {
-      marmod: { hp: 42, speed: 2.6, dmg: 4, radius: 0.85, aim: 0.6, score: 100 },
-      bamster: { hp: 120, speed: 2.2, dmg: 8, radius: 1.6, aim: 1.2, score: 250 },
-      ilgar: { hp: 60, speed: 5.2, dmg: 6, radius: 1.3, aim: 0.4, score: 300 },
-      rabbit: { hp: 620, speed: 5.4, dmg: 12, radius: 1.35, aim: 1.5, score: 2000 },
+      marmod: { hp: 42, speed: 2.6, dmg: 4, radius: 0.85, aim: 0.6, score: 100, hurtR: 1.05, hurtH: 1.35, hurtBaseY: 0 },
+      bamster: { hp: 120, speed: 2.2, dmg: 8, radius: 1.6, aim: 1.2, score: 250, hurtR: 1.9, hurtH: 2.9, hurtBaseY: 0 },
+      ilgar: { hp: 60, speed: 5.2, dmg: 6, radius: 1.3, aim: 0.4, score: 300, hurtR: 2.0, hurtH: 1.6, hurtBaseY: -1.1 },
+      rabbit: { hp: 620, speed: 5.4, dmg: 12, radius: 1.35, aim: 1.5, score: 2000, hurtR: 0.75, hurtH: 3.2, hurtBaseY: 0 },
     }[type];
-    this.mode = 'approach'; this.modeT = 0; this.windup = 0;
-    Object.assign(this, { maxHp: stats.hp, hp: stats.hp, speed: stats.speed, dmg: stats.dmg, radius: stats.radius, aimHeight: stats.aim, score: stats.score });
+    this.mode = 'approach'; this.modeT = 0; this.windup = 0; this.flinchT = 0;
+    Object.assign(this, { maxHp: stats.hp, hp: stats.hp, speed: stats.speed, dmg: stats.dmg, radius: stats.radius, aimHeight: stats.aim, score: stats.score, hurtR: stats.hurtR, hurtH: stats.hurtH, hurtBaseY: stats.hurtBaseY });
     this.isBoss = type === 'rabbit'; this.flyY = type === 'ilgar' ? 8 + Math.random() * 3 : 0;
     this.buildModel();
+    // F9 debug hurtbox: wireframe cylinder matching hurtR/hurtH/hurtBaseY.
+    this.debugBox = new THREE.Mesh(
+      new THREE.CylinderGeometry(this.hurtR, this.hurtR, this.hurtH, 14, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0xff40ff, wireframe: true, transparent: true, opacity: 0.85, depthTest: false })
+    );
+    this.debugBox.position.y = this.hurtBaseY + this.hurtH / 2;
+    this.debugBox.visible = HITBOX_DEBUG;
+    this.group.add(this.debugBox);
+    DEBUG_ENEMIES.add(this);
     // Trion-cube spawn-in (round-5): the body assembles from cubes over
     // ~0.6s (scale-up + cube sparks) and does not act during it. Spawns
     // happen inside the 3s grace window (or far away, for the boss), so
@@ -57,9 +85,16 @@ export class Enemy {
     this.group.scale.setScalar(0.25);
   }
   buildModel() {
-    // Anime palette (round-8): Trion soldiers are near-black charcoal
-    // bodies; the glow comes from YELLOW-GREEN Trion cores/eyes (0xc8ff4d).
-    const g = this.group, dark = 0x14161c, shell = 0x23262e, eye = new THREE.MeshBasicMaterial({ color: 0xc8ff4d });
+    // Anime palette (round-9, researched — docs/anime-reference.md):
+    // canon body colors DIFFER per type (Weblio/Wikipedia): Bamster is
+    // WHITE, Marmod is LIGHT GRAY, Ilgar is YELLOW, Rabbit (plain) is
+    // white. Round 8's all-charcoal pass contradicted canon and is
+    // corrected here; the glow stays YELLOW-GREEN Trion cores/eyes.
+    const g = this.group, eye = new THREE.MeshBasicMaterial({ color: 0xc8ff4d });
+    let dark = 0x14161c, shell = 0x23262e;
+    if (this.type === 'marmod') { shell = 0x8f979e; dark = 0x3a3f46; }        // light gray body, darker limbs
+    else if (this.type === 'bamster') { shell = 0xd9dde0; dark = 0xaeb4b8; }  // white body, light-gray limbs/head
+    else if (this.type === 'ilgar') { shell = 0xd9a83c; dark = 0x8a6a24; }    // yellow body, brown-gold tips/fin
     const eyeAt = (x, y, z, s = 0.09) => { const e = new THREE.Mesh(new THREE.SphereGeometry(s, 8, 8), eye); e.position.set(x, y, z); g.add(e); };
     if (this.type === 'marmod') { // mole: low armored dome, drill claws, single eye band
       const body = ol(sph(0.85, shell, 0, 0.62, 0, g)); body.scale.set(1.15, 0.78, 1.3);
@@ -71,7 +106,7 @@ export class Enemy {
       this.animParts = { body };
     } else if (this.type === 'bamster') { // huge quadruped with horn + back plates
       const body = ol(bx(2.6, 1.7, 3.6, shell, 0, 1.7, 0, g)); body.rotation.x = 0.04;
-      for (const sd of [-1, 1]) { bx(0.18, 1.2, 2.6, 0x1b1e24, sd * 1.38, 1.7, 0, g); const tusk = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.8, 6), M(0x9aa2ac)); tusk.position.set(sd * 0.85, 1.1, 2.9); tusk.rotation.x = 1.9; g.add(tusk); } // side plates + tusks
+      for (const sd of [-1, 1]) { bx(0.18, 1.2, 2.6, 0xc3c8cb, sd * 1.38, 1.7, 0, g); const tusk = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.8, 6), M(0x9aa2ac)); tusk.position.set(sd * 0.85, 1.1, 2.9); tusk.rotation.x = 1.9; g.add(tusk); } // side plates + tusks
       const tail = bx(0.3, 0.3, 1.4, dark, 0, 2, -2.4, g); tail.rotation.x = 0.5;
       for (let i = 0; i < 3; i++) bx(2.2 - i * 0.3, 0.35, 0.8, dark, 0, 2.7, -1 + i, g);
       const head = bx(1.5, 1.1, 1.4, dark, 0, 1.5, 2.2, g); void head;
@@ -108,7 +143,7 @@ export class Enemy {
       const tail = bx(0.18, 0.18, 0.8, dark, 0, 0.5, -1.15, g); tail.rotation.x = -0.35;
       const band = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.09, 0.06), glowY); band.position.set(0, 0.86, 0.92); g.add(band); // glowing eye band
     } else if (this.type === 'bamster') {
-      for (const sd of [-1, 1]) { bx(0.9, 0.5, 1.5, 0x1b1e24, sd * 1.05, 2.85, 0.6, g); const st = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.16, 2.2), glowY); st.position.set(sd * 1.5, 1.95, 0, g); g.add(st); } // shoulder armor + glow seams
+      for (const sd of [-1, 1]) { bx(0.9, 0.5, 1.5, 0xc3c8cb, sd * 1.05, 2.85, 0.6, g); const st = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.16, 2.2), glowY); st.position.set(sd * 1.5, 1.95, 0, g); g.add(st); } // shoulder armor + glow seams
       const crest = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.9, 6), M(0x9aa2ac)); crest.position.set(0, 2.35, 2.2); crest.rotation.x = -0.3; g.add(crest);
     } else if (this.type === 'ilgar') {
       const fin = bx(0.16, 0.9, 0.7, dark, 0, 0.35, -1.35, g); fin.rotation.x = 0.3;
@@ -143,7 +178,7 @@ export class Enemy {
   takeDamage(dmg, dir, game, kb = 4) {
     if (!this.alive) return;
     const crit = Math.random() < 0.15; if (crit) dmg *= 1.6;
-    this.hp -= dmg; this.flash = 0.09; this.drawHp();
+    this.hp -= dmg; this.flash = 0.09; this.flinchT = 0.12; this.drawHp(); // hit-flinch (round-9 anim): quick backward tilt, applied in update()
     game.onPlayerHitEnemy(this, dmg, crit);
     game.effects.damageNumber(this.pos.clone().setY(this.pos.y + this.aimHeight + 0.8), dmg, game.camera, crit ? 'crit' : '');
     const hitPos = this.pos.clone().setY(this.pos.y + this.aimHeight);
@@ -156,8 +191,48 @@ export class Enemy {
     if (this.hp <= 0) this.die(game);
     else if (this.isBoss) game.ui.updateBossBar(this);
   }
+  // Melee strike range (round-9): damage lands ONLY at the strike moment
+  // of a wind-up, and only inside hurtR + playerR + 0.15 with a facing
+  // check — no more contact damage or hitting through the enemy's back.
+  strikeRange() { return this.hurtR + PLAYER_HURT_R + 0.15; }
+  facingOk(dirToPlayer) { // enemy model faces +Z rotated by group.rotation.y
+    const fx = Math.sin(this.group.rotation.y), fz = Math.cos(this.group.rotation.y);
+    return fx * dirToPlayer.x + fz * dirToPlayer.z > 0.5; // within ±60°
+  }
+  // Enemy-vs-building collision (playtest: enemies clip INTO buildings).
+  // One circle-vs-AABB push-out per frame AFTER all movement: the enemy
+  // center is pushed out of every collider footprint it overlaps, but
+  // only while it is below roof level (same y-rule as collidesAt), so
+  // rooftop-height states are untouched. Cheap: ~57 AABBs, ground types.
+  resolveBuildings(dirToPlayer, slideMax) {
+    const p = this.pos, r = this.hurtR;
+    for (const c of getColliders()) {
+      if (p.y >= c.height - 1.2) continue;
+      const cx = Math.max(c.minX, Math.min(p.x, c.maxX)), cz = Math.max(c.minZ, Math.min(p.z, c.maxZ));
+      const dx = p.x - cx, dz = p.z - cz, d2 = dx * dx + dz * dz;
+      if (d2 > r * r) continue;
+      if (d2 > 1e-8) {
+        const d = Math.sqrt(d2), nx = dx / d, nz = dz / d;
+        p.x = cx + nx * r; p.z = cz + nz * r;
+        // Wall-slide steering: grind-prevention — slide along the wall
+        // toward whichever side the player is on, so the enemy rounds
+        // the corner instead of pushing face-first into the wall forever.
+        if (dirToPlayer && slideMax > 0) {
+          let tx = -nz, tz = nx;
+          if (tx * dirToPlayer.x + tz * dirToPlayer.z < 0) { tx = -tx; tz = -tz; }
+          p.x += tx * slideMax; p.z += tz * slideMax;
+        }
+      }
+      else { // center inside the footprint: exit along the shallowest side
+        const l = p.x - c.minX, rt = c.maxX - p.x, b = p.z - c.minZ, tp = c.maxZ - p.z;
+        const m = Math.min(l, rt, b, tp);
+        if (m === l) p.x = c.minX - r; else if (m === rt) p.x = c.maxX + r; else if (m === b) p.z = c.minZ - r; else p.z = c.maxZ + r;
+      }
+    }
+  }
   die(game) {
     this.alive = false;
+    DEBUG_ENEMIES.delete(this);
     game.attackers?.delete(this.id);
     // Death = the Trion body loses cohesion and dissolves into cubes:
     // a fast spark burst plus slow, chunky gold/blue cubes drifting apart.
@@ -192,6 +267,9 @@ export class Enemy {
     this.stateT -= dt;
     if (this.modeT > 0) this.modeT -= dt;
     if (this.flash > 0) { this.flash -= dt; this.group.traverse(o => { if (o.isMesh && o.material.emissive) o.material.emissive.setHex(this.flash > 0 ? 0x664422 : 0x000000); }); }
+    // Hit-flinch: quick backward tilt decaying over 0.12s (round-9 anim).
+    if (this.flinchT > 0) { this.flinchT -= dt; const k = Math.max(0, this.flinchT / 0.12); this.group.rotation.x = (this.type === 'ilgar' ? -0.1 : -0.22) * k * k; }
+    else if (this.group.rotation.x !== 0) this.group.rotation.x = 0;
     const toP = player.pos.clone().sub(p); toP.y = 0; const dist = toP.length(); const dir = dist > 0.01 ? toP.clone().normalize() : new THREE.Vector3();
     this.group.rotation.y = Math.atan2(dir.x, dir.z);
     const t = performance.now() / 1000;
@@ -200,7 +278,10 @@ export class Enemy {
     const buriedNow = this.type === 'marmod' && ((t * 0.35 + this.id * 0.23) % 1) < 0.42 && dist > 5;
     this.hpSprite.visible = this.hp < this.maxHp && dist < 20 && !buriedNow;
     if (this.type === 'ilgar') {
-      p.y += ((this.flyY + Math.sin(t * 1.3 + this.id) * 0.7) - p.y) * dt * 2;
+      // Flying: exempt from footprint push-out, but never sink into a
+      // roof — the fly target is at least roofHeight + 2.2 over buildings.
+      const flyTarget = Math.max(this.flyY + Math.sin(t * 1.3 + this.id) * 0.7, groundHeightAt(p.x, p.z, 999) + 2.2);
+      p.y += (flyTarget - p.y) * dt * 2;
       if (!grace) {
         if (dist < 55 && dist > 10) { p.addScaledVector(dir, this.speed * dt); }
         else if (dist <= 10) { p.x += Math.sin(t * 0.7 + this.id) * dt * 3; p.z += Math.cos(t * 0.6 + this.id) * dt * 3; }
@@ -212,7 +293,10 @@ export class Enemy {
           setTimeout(() => {
             this.scene.remove(ringM); if (game.state !== 'playing') return;
             game.effects.burst(target.clone().setY(target.y + 0.6), 0xff8844, 26, 6, 0.6); game.effects.addShake(0.3); audio.explosion();
-            if (player.pos.distanceTo(target) < 2.2 && Math.abs(player.pos.y - target.y) < 2.2) player.takeDamage(this.dmg, p, game);
+            // Damage ONLY inside the telegraphed ring (outer radius 2.0,
+            // matching the RingGeometry(1.7, 2.0) visual) with the player
+            // hurtbox height check — the old 2.2/2.2 sphere was sloppy.
+            if (Math.hypot(player.pos.x - target.x, player.pos.z - target.z) < 2.0 && Math.abs(player.pos.y - target.y) < PLAYER_HURT_H) player.takeDamage(this.dmg, p, game);
           }, 1100);
         }
       }
@@ -243,12 +327,14 @@ export class Enemy {
         this.group.position.y = buried ? -0.85 : 0;
         const sp = buried ? this.speed * 1.55 : this.speed;
         if (dist < 46 && dist > 1.5) p.addScaledVector(dir, sp * dt);
-        // attack: 0.5s wind-up (body rears up, visible) -> strike -> 2.4s cooldown
+        // attack: 0.5s wind-up (body rears up, visible) -> strike moment
+        // -> 2.4s cooldown. Damage ONLY at the strike moment, inside
+        // strikeRange (hurtR 1.05 + playerR 0.55 + 0.15 = 1.75) and facing.
         if (this.windup > 0) {
           this.windup -= dt;
           this.group.position.y = 0.35; // reared-up telegraph
-          if (this.windup <= 0) { this.group.position.y = 0; if (dist < 2.8) player.takeDamage(this.dmg, p, game); this.stateT = 2.4; }
-        } else if (!buried && dist < 2.4 && this.stateT <= 0) this.windup = 0.5;
+          if (this.windup <= 0) { this.group.position.y = 0; if (dist <= this.strikeRange() && this.facingOk(dir)) player.takeDamage(this.dmg, p, game); this.stateT = 2.0; } // 2.0s cycle (round-9 tune: the tighter strike range slowed marmod DPS; idle death was 87.7s vs the 55-80s band)
+        } else if (!buried && dist < 2.2 && this.stateT <= 0) this.windup = 0.5;
       } else if (this.type === 'bamster') {
         for (let i = 0; i < this.legs.length; i++) this.legs[i].rotation.x = Math.sin(t * 5 + i * Math.PI) * (dist < 40 ? 0.4 : 0);
         if (this.mode === 'windup') { // pawing the ground, head down: clear telegraph
@@ -256,14 +342,22 @@ export class Enemy {
           if (this.modeT <= 0) { this.mode = 'charge'; this.modeT = 0.6; this.chargeDir = dir.clone(); }
         } else if (this.mode === 'charge') {
           p.addScaledVector(this.chargeDir, 9.5 * dt);
-          if (dist < 3.4) { player.takeDamage(this.dmg, p, game); this.mode = 'cooldown'; this.modeT = 1.8; this.stateT = 2.6; }
+          // The charge connects ONLY at strikeRange (hurtR 1.9 + 0.55 +
+          // 0.15 = 2.6) and only if the player is in the charge's path.
+          if (dist <= this.strikeRange() && this.chargeDir.dot(dir) > 0.5) { player.takeDamage(this.dmg, p, game); this.mode = 'cooldown'; this.modeT = 1.8; this.stateT = 2.6; }
           else if (this.modeT <= 0) { this.mode = 'cooldown'; this.modeT = 1.4; }
+        } else if (this.mode === 'strikeWindup') { // close strike telegraph: head drops 0.55s (round-9: was INSTANT contact damage)
+          this.group.position.x += (Math.random() - .5) * 0.04; this.group.position.z += (Math.random() - .5) * 0.04;
+          if (this.modeT <= 0) {
+            if (dist <= this.strikeRange() && this.facingOk(dir)) player.takeDamage(this.dmg, p, game);
+            this.mode = 'cooldown'; this.modeT = 1.6; this.stateT = 2.6;
+          }
         } else if (this.mode === 'cooldown') {
           if (dist > 4) p.addScaledVector(dir, this.speed * 0.35 * dt);
           if (this.modeT <= 0) this.mode = 'approach';
         } else { // approach
-          if (dist < 38 && dist > 3.4) p.addScaledVector(dir, this.speed * dt);
-          if (dist <= 3.6 && this.stateT <= 0) { player.takeDamage(this.dmg, p, game); this.stateT = 2.6; } // close strike
+          if (dist < 38 && dist > 2.9) p.addScaledVector(dir, this.speed * dt);
+          if (dist <= 3.1 && this.stateT <= 0) { this.mode = 'strikeWindup'; this.modeT = 0.55; } // wind-up first — damage at the strike moment only
           else if (dist < 20 && dist > 5.5 && this.stateT <= -1.2) { this.mode = 'windup'; this.modeT = 0.75; audio.alarm(); }
         }
       } else if (this.type === 'rabbit') {
@@ -271,24 +365,28 @@ export class Enemy {
         this.legL.rotation.x = Math.sin(t * 9) * 0.5; this.legR.rotation.x = Math.sin(t * 9 + Math.PI) * 0.5;
         if (this.windup > 0) { // heavy slash telegraph: arm stays raised 0.45s
           this.windup -= dt;
-          if (this.windup <= 0) { this.armR.rotation.x = 0; if (dist < 3.6) { player.takeDamage(this.dmg, p, game); game.effects.addShake(0.3); } }
+          // Strike moment only, at strikeRange (hurtR 0.75 + 0.55 + 0.15
+          // = 1.45) with facing — the old code hit from 3.6m away, far
+          // outside this slim humanoid's actual body (round-9 ガバガバ fix).
+          if (this.windup <= 0) { this.armR.rotation.x = 0; if (dist <= this.strikeRange() && this.facingOk(dir)) { player.takeDamage(this.dmg, p, game); game.effects.addShake(0.3); } }
         } else if (this.stateT <= 0) {
           this.stateT = 1.5 / phase;
           const roll = Math.random();
           if (dist > 6 && roll < 0.4) { // capture-cube volley: 3 shots, 6 dmg each
             for (let i = 0; i < 3; i++) setTimeout(() => { if (this.alive && game.state === 'playing') game.enemyShoot(this, 16, 6); }, i * 150);
             audio.shoot();
-          } else if (dist > 3.4) { // blink dash toward player
-            this.group.position.addScaledVector(dir, Math.min(dist - 2.2, 7));
+          } else if (dist > 2.0) { // blink dash toward player, landing inside slash range
+            this.group.position.addScaledVector(dir, Math.min(dist - 1.4, 7));
             game.effects.afterimage(this.group, 0xffffff); audio.dash();
           } else { this.windup = 0.45; this.armR.rotation.x = -2.6; }
         }
-        if (dist > 2.6) p.addScaledVector(dir, this.speed * phase * 0.55 * dt);
+        if (dist > 1.7) p.addScaledVector(dir, this.speed * phase * 0.55 * dt);
       }
     }
     if (this.type !== 'marmod') p.y = groundHeightAt(p.x, p.z, p.y + 1);
     else if (grace) this.group.position.y = 0;
     p.x = THREE.MathUtils.clamp(p.x, -100, 100); p.z = THREE.MathUtils.clamp(p.z, -100, 100);
+    this.resolveBuildings(dir, this.speed * dt * 0.75 + 0.01); // ground types only (ilgar returned above): never end a frame inside a building, and slide around corners
   }
 }
 

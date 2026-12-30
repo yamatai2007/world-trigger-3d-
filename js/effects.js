@@ -21,6 +21,7 @@ export class Effects {
     this.cutinText = document.getElementById('cutin-text');
     this.layer = document.getElementById('damage-layer');
     this.rings = [];
+    this.streaks = []; // speed lines (round-9): thin stretched boxes, own list
   }
   burst(pos, color = 0x9fe8ff, count = 16, speed = 5, life = 0.7, gravity = -9) {
     for (let i = 0; i < count; i++) {
@@ -61,20 +62,37 @@ export class Effects {
     m.position.copy(pos); m.position.y = Math.max(0.06, pos.y); m.rotation.x = -Math.PI / 2;
     this.scene.add(m); this.rings.push({ m, r: 0.3, maxR, life: 0.4 });
   }
-  slashArc(pos, dir, color = 0xbffbff, range = 3.2) {
-    const geo = new THREE.TorusGeometry(range * 0.62, 0.15, 6, 24, Math.PI * 0.95);
+  // opts (round-9): linger = lifetime multiplier (Kogetsu's golden trail
+  // hangs ~0.15s+), thin = tube-radius scale (Scorpion's arcs are much
+  // thinner/faster), core = core-line color override.
+  slashArc(pos, dir, color = 0xbffbff, range = 3.2, opts = {}) {
+    const thin = opts.thin || 1, linger = opts.linger || 1;
+    const geo = new THREE.TorusGeometry(range * 0.62, 0.15 * thin, 6, 24, Math.PI * 0.95);
     const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95 }));
     m.position.copy(pos); m.lookAt(pos.clone().add(dir)); m.rotateX(Math.PI / 2.4);
-    this.scene.add(m); this.rings.push({ m, r: 1, maxR: 1.35, life: 0.18, fadeOnly: true });
-    const glow = new THREE.Mesh(new THREE.TorusGeometry(range * 0.66, 0.4, 6, 24, Math.PI * 0.95), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.45 }));
+    this.scene.add(m); this.rings.push({ m, r: 1, maxR: 1.35, life: 0.18 * linger, fadeOnly: true });
+    const glow = new THREE.Mesh(new THREE.TorusGeometry(range * 0.66, 0.4 * thin, 6, 24, Math.PI * 0.95), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.45 }));
     glow.position.copy(pos); glow.lookAt(pos.clone().add(dir)); glow.rotateX(Math.PI / 2.4);
-    this.scene.add(glow); this.rings.push({ m: glow, r: 1, maxR: 1.4, life: 0.22, fadeOnly: true });
-    const core = new THREE.Mesh(new THREE.TorusGeometry(range * 0.6, 0.05, 6, 24, Math.PI * 0.95), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 1 }));
+    this.scene.add(glow); this.rings.push({ m: glow, r: 1, maxR: 1.4, life: 0.22 * linger, fadeOnly: true });
+    const core = new THREE.Mesh(new THREE.TorusGeometry(range * 0.6, 0.05 * thin, 6, 24, Math.PI * 0.95), new THREE.MeshBasicMaterial({ color: opts.core || 0xffffff, transparent: true, opacity: 1 }));
     core.position.copy(pos); core.lookAt(pos.clone().add(dir)); core.rotateX(Math.PI / 2.4);
-    this.scene.add(core); this.rings.push({ m: core, r: 1, maxR: 1.3, life: 0.13, fadeOnly: true });
+    this.scene.add(core); this.rings.push({ m: core, r: 1, maxR: 1.3, life: 0.13 * linger, fadeOnly: true });
     const impact = pos.clone().add(dir.clone().multiplyScalar(range * 0.6));
     this.burst(impact, color, 10, 3, 0.35, 0);
     this.shards(impact, color, 5, 6); // bright cube shards kicked off the cut
+  }
+  // Speed lines: a fan of thin stretched boxes streaking along dir —
+  // used for Scorpion's leg-blade strike (round-9).
+  speedLines(pos, dir, color = 0xffffff, count = 5) {
+    const geo = new THREE.BoxGeometry(0.035, 0.035, 1.15);
+    const fwd = dir.clone(); fwd.y = 0; if (fwd.lengthSq() < 0.01) fwd.set(0, 0, 1); fwd.normalize();
+    const side = new THREE.Vector3(-fwd.z, 0, fwd.x);
+    for (let i = 0; i < count; i++) {
+      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9 }));
+      m.position.copy(pos).addScaledVector(side, (Math.random() - .5) * 1.5); m.position.y += (Math.random() - .5) * 0.5;
+      m.lookAt(m.position.clone().add(fwd));
+      this.scene.add(m); this.streaks.push({ m, life: 0.16, maxLife: 0.16, dir: fwd.clone() });
+    }
   }
   damageNumber(worldPos, amount, camera, kind = '') {
     if (!this.layer) return;
@@ -135,6 +153,13 @@ export class Effects {
       if (!r.fadeOnly) { r.r += dt * 14; r.m.scale.setScalar(Math.min(r.maxR, r.r)); }
       r.m.material.opacity = Math.max(0, r.life * 2.2);
       if (r.life <= 0) { this.scene.remove(r.m); r.m.geometry.dispose(); r.m.material.dispose(); this.rings.splice(i, 1); }
+    }
+    // speed-line streaks: drift along their direction while fading
+    for (let i = this.streaks.length - 1; i >= 0; i--) {
+      const s = this.streaks[i]; s.life -= dt;
+      s.m.position.addScaledVector(s.dir, dt * 7);
+      s.m.material.opacity = Math.max(0, 0.9 * (s.life / s.maxLife));
+      if (s.life <= 0) { this.scene.remove(s.m); s.m.geometry.dispose(); s.m.material.dispose(); this.streaks.splice(i, 1); }
     }
     if (this.shake > 0) this.shake = Math.max(0, this.shake - dt * 2.4);
     if (this.slowmo > 0) this.slowmo = Math.max(0, this.slowmo - dt);

@@ -1,7 +1,7 @@
 // triggers.js — Trigger set with faithful patterns + 3-stage normal combos,
 // per-trigger skills, and a Burst (Full Attack). Projectiles & melee resolved here.
 import * as THREE from 'three';
-import { audio } from './audio.js?v=8';
+import { audio } from './audio.js?v=9';
 
 export const TRIGGERS = [
   { id: 'asteroid', name: 'アステロイド', key: '1', cost: 4, color: 0x66d9ff, kind: 'shot' },
@@ -30,6 +30,7 @@ export class TriggerSystem {
     wire.position.copy(this.shieldWall.position);
     this.shieldWall.userData.wire = wire;
     const dome = new THREE.Mesh(new THREE.SphereGeometry(1.6, 18, 12), new THREE.MeshBasicMaterial({ color: 0x8ff7b6, transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false }));
+    this.shieldDomeMat = dome.material; // round-9: Raygust shield-form recolors wall+wire+dome together
     this.shieldGroup.add(this.shieldWall, wire, dome);
     this.shieldGroup.visible = false;
     scene.add(this.shieldGroup);
@@ -105,7 +106,21 @@ export class TriggerSystem {
         const s = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.15, 0.15), satMat); s.position.set(ox, oy, oz); mesh.add(s);
       }
     }
-    this.projectiles.push({ mesh, vel: dir.clone().multiplyScalar(speed), dmg, life: opts.life || 1.6, friendly: true, homing: opts.homing || null, split: opts.split || 0, gravity: opts.gravity || 0, size: 1.35 });
+    this.projectiles.push({ mesh, vel: dir.clone().multiplyScalar(speed), dmg, life: opts.life || 1.6, friendly: true, homing: opts.homing || null, split: opts.split || 0, gravity: opts.gravity || 0, size: 1.35, color: opts.color || 0x9fe8ff, splitDmg: opts.splitDmg || 0 });
+  }
+  // Kogetsu slash wave (round-9; Senku-flavored): a flat glowing crescent
+  // that TRAVELS forward a few meters, piercing — each enemy is hit at
+  // most once by a given wave (own registry), tested against hurtboxes.
+  spawnSlashWave(pos, dir, dmg, color = 0xffe97a, scale = 1) {
+    const geo = new THREE.TorusGeometry(1.05 * scale, 0.13 * scale, 6, 22, Math.PI * 0.85);
+    const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95 }));
+    mesh.position.copy(pos); mesh.lookAt(pos.clone().add(dir)); mesh.rotateX(Math.PI / 2.4);
+    this.scene.add(mesh);
+    const glow = new THREE.Mesh(new THREE.TorusGeometry(1.12 * scale, 0.3 * scale, 6, 22, Math.PI * 0.85), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.4 }));
+    glow.position.copy(pos); glow.lookAt(pos.clone().add(dir)); glow.rotateX(Math.PI / 2.4);
+    this.scene.add(glow);
+    const flat = dir.clone(); flat.y = 0; if (flat.lengthSq() < 0.01) flat.set(0, 0, 1); flat.normalize();
+    this.projectiles.push({ mesh, glowMesh: glow, vel: flat.multiplyScalar(15), dmg, life: 0.4, friendly: true, wave: true, hitSet: new Set(), color });
   }
   attack(enemies) {
     const p = this.player, def = this.def;
@@ -115,13 +130,14 @@ export class TriggerSystem {
     const stage = this.comboStage; this.comboStage = (this.comboStage + 1) % 3; this.comboWindow = 0.9;
     const mult = COMBO_MULT[stage];
     p.attackPose = 1; p.attackSide = stage === 1 ? -1 : 1;
+    p.attackT = 0; p.attackDur = def.id === 'scorpion' ? 0.22 : 0.34; // anticipation clock (round-9 anim; Scorpion is faster)
     // strong aim assist: face the locked-on (or nearest) enemy; melee lunges a step toward it
     const assist = this.assistTarget(enemies, def.kind === 'shot' ? 34 : 18);
     if (assist) this.faceTarget(assist);
     const dir = this.aimDir(enemies), origin = p.pos.clone().setY(p.pos.y + 1.35);
     if (assist && def.kind !== 'shot') {
       const range0 = def.id === 'kogetsu' ? 4.4 : def.id === 'raygust' ? 4.0 : 3.6;
-      if (assist.d > range0 + assist.e.radius && assist.d < 10) {
+      if (assist.d > range0 + assist.e.hurtR && assist.d < 10) {
         const to = assist.e.pos.clone().sub(p.pos); to.y = 0; to.normalize();
         p.vel.x += to.x * 13; p.vel.z += to.z * 13;
       }
@@ -136,11 +152,27 @@ export class TriggerSystem {
       const range = def.id === 'kogetsu' ? 4.4 : def.id === 'raygust' ? 4.0 : 3.6;
       const base = def.id === 'scorpion' ? 8 : def.id === 'raygust' ? 13 : 12;
       this.atkCd = def.id === 'scorpion' ? 0.24 : 0.4;
-      if (def.id === 'scorpion' && stage === 2) { // third stage: blade erupts from the leg — low sweep
-        this.effects.slashArc(p.pos.clone().setY(p.pos.y + 0.5), new THREE.Vector3(Math.sin(p.yaw), 0, Math.cos(p.yaw)), def.color, range);
+      // Per-weapon slash language (round-9, anime): Kogetsu = long golden
+      // arc whose bright core LINGERS; Scorpion = much thinner, faster
+      // arcs; its 3rd-stage leg blade gets a low arc + speed lines;
+      // Kogetsu's 3rd stage releases a traveling slash wave (Senku).
+      const fwd = new THREE.Vector3(Math.sin(p.yaw), 0, Math.cos(p.yaw));
+      let bandLow = 0.25, bandHigh = 2.15;
+      if (def.id === 'scorpion' && stage === 2) { // blade erupts from the leg — low sweep
+        this.effects.slashArc(p.pos.clone().setY(p.pos.y + 0.5), fwd, def.color, range, { thin: 0.5, linger: 0.6 });
+        this.effects.speedLines(p.pos.clone().setY(p.pos.y + 0.6), fwd, 0xd8ffe9, 5);
+        bandLow = 0; bandHigh = 1.3; // the leg sweep only connects low
+      } else if (def.id === 'kogetsu') {
+        this.effects.slashArc(origin, dir, def.color, range, { linger: 1.7, core: 0xfffbe8 });
+        if (stage === 2) this.spawnSlashWave(origin, dir, base * 0.8, 0xffe97a, 1);
+      } else if (def.id === 'scorpion') {
+        this.effects.slashArc(origin, dir, def.color, range, { thin: 0.5, linger: 0.6 });
       } else this.effects.slashArc(origin, dir, def.color, range);
       audio.slash();
-      this.melees.push({ pos: p.pos.clone(), dir, range, dmg: base * mult, arc: 1.55, life: 0.12, color: def.color, kb: stage === 2 ? 9 : 4 });
+      // Melee hit test (round-9): per-swing registry (in update) + 120°
+      // facing arc (half-angle PI/3) + hurtbox cylinder — was a 178° arc
+      // with a generic radius and no vertical check （ガバガバ）.
+      this.melees.push({ pos: p.pos.clone(), dir, range, dmg: base * mult, arc: Math.PI / 3, life: 0.12, color: def.color, kb: stage === 2 ? 9 : 4, bandLow, bandHigh });
       if (stage === 2) this.effects.addHitstop(0.045);
     }
   }
@@ -149,7 +181,7 @@ export class TriggerSystem {
     if (this.skillCd > 0 || !p.spendTrion(18)) return;
     this.skillCd = this.skillCdMax; const sk = this.assistTarget(enemies, 34); if (sk) this.faceTarget(sk);
     const dir = this.aimDir(enemies), origin = p.pos.clone().setY(p.pos.y + 1.35);
-    p.attackPose = 1; p.attackSide = 1;
+    p.attackPose = 1; p.attackSide = 1; p.attackT = 0; p.attackDur = 0.4;
     if (def.id === 'asteroid') { // Hound: homing volley
       const target = enemies.filter(e => e.alive).sort((a, b) => a.pos.distanceTo(p.pos) - b.pos.distanceTo(p.pos))[0] || null;
       for (let i = 0; i < 8; i++) { const d = dir.clone(); d.x += (Math.random() - .5) * .5; d.y += 0.25 + Math.random() * .3; d.z += (Math.random() - .5) * .5; this.spawnCube(origin, d.normalize(), 20, 9, { life: 2.4, homing: target, color: 0xffd94d }); }
@@ -161,32 +193,63 @@ export class TriggerSystem {
     } else if (def.id === 'scorpion') { // dashing double strike (air combo friendly)
       p.vel.x += Math.sin(p.yaw) * 17; p.vel.z += Math.cos(p.yaw) * 17; if (!p.onGround) p.vel.y = Math.max(p.vel.y, 2);
       this.effects.afterimage(p.group, 0x7dffb0); audio.dash();
-      this.melees.push({ pos: p.pos.clone(), dir, range: 3.4, dmg: 17, arc: 1.5, life: 0.14, color: 0x7dffb0, kb: 6 });
+      this.melees.push({ pos: p.pos.clone(), dir, range: 3.4, dmg: 17, arc: Math.PI / 3, life: 0.14, color: 0x7dffb0, kb: 6 });
     } else { // Raygust Thruster: forward burst + wide slash
       p.vel.x += Math.sin(p.yaw) * 21; p.vel.z += Math.cos(p.yaw) * 21;
       this.effects.burst(origin, 0xff9a5c, 14, 4, 0.4, 0); audio.explosion();
-      this.melees.push({ pos: p.pos.clone(), dir, range: 3.8, dmg: 24, arc: 1.5, life: 0.12, color: 0xff9a5c, kb: 13 });
+      this.melees.push({ pos: p.pos.clone(), dir, range: 3.8, dmg: 24, arc: Math.PI / 3, life: 0.12, color: 0xff9a5c, kb: 13 });
       this.effects.addShake(0.2);
     }
     this.game.ui.updateSkillIcons(this);
   }
   burst(enemies) {
-    const p = this.player;
+    const p = this.player, def = this.def;
     if (p.burst < 100) return;
     p.burst = 0;
-    this.effects.cutin('FULL ATTACK — ' + this.def.name.toUpperCase());
+    this.effects.cutin('FULL ATTACK — ' + def.name.toUpperCase());
     this.effects.flash(0.8); this.effects.addSlowmo(0.55); this.effects.addShake(0.5);
     audio.explosion(); audio.bailout();
+    p.attackT = 0; p.attackDur = 0.45; p.attackSide = 1;
     const origin = p.pos.clone().setY(p.pos.y + 1.4), dir = this.aimDir(enemies);
-    // Meteor of split cubes + radial slash waves
-    for (let i = 0; i < 26; i++) { const d = dir.clone(); d.x += (Math.random() - .5) * 1.1; d.y += (Math.random() - .3) * .7; d.z += (Math.random() - .5) * 1.1; this.spawnCube(origin, d.normalize(), 26 + Math.random() * 10, 11, { life: 1.8, color: 0xffe97a }); }
-    this.melees.push({ pos: p.pos.clone(), dir, range: 8, dmg: 55, arc: Math.PI, life: 0.2, color: 0xffe97a, kb: 16 });
-    this.effects.ring(p.pos, 0xffe97a, 8); this.effects.burst(origin, 0xffe97a, 42, 8, 0.9, 0);
+    const fwd = new THREE.Vector3(Math.sin(p.yaw), 0, Math.cos(p.yaw));
+    // FULL ATTACK is now the GRAND VERSION OF THE EQUIPPED TRIGGER
+    // (round-9) instead of one generic explosion for every weapon.
+    if (def.id === 'asteroid') { // Cube barrage: a dense volley + splitting carriers
+      for (let i = 0; i < 30; i++) { const d = dir.clone(); d.x += (Math.random() - .5) * 1.0; d.y += (Math.random() - .3) * .6; d.z += (Math.random() - .5) * 1.0; this.spawnCube(origin, d.normalize(), 27 + Math.random() * 9, 9, { life: 1.7, color: 0xffe97a }); }
+      for (let i = 0; i < 3; i++) { const d = dir.clone(); d.x += (i - 1) * 0.22; d.y += 0.12; this.spawnCube(origin, d.normalize(), 28, 0, { life: 0.16, split: 6, splitDmg: 8, cluster: true, color: 0xffe97a }); }
+      this.effects.ring(p.pos, 0xffe97a, 8);
+    } else if (def.id === 'kogetsu') { // Giant Senku: one huge traveling slash wave + a close radial cut
+      this.spawnSlashWave(origin, dir, 46, 0xffe97a, 2.6);
+      this.effects.slashArc(origin, dir, 0xffe97a, 9, { linger: 2, core: 0xfffbe8 });
+      this.melees.push({ pos: p.pos.clone(), dir, range: 5, dmg: 30, arc: Math.PI, life: 0.2, color: 0xffe97a, kb: 16 });
+      this.effects.addHitstop(0.09);
+    } else if (def.id === 'scorpion') { // Thousand-sting fan: five thin arcs + strikes fanned across the front
+      for (const a of [-0.52, -0.26, 0, 0.26, 0.52]) {
+        const d = new THREE.Vector3(fwd.x * Math.cos(a) - fwd.z * Math.sin(a), 0, fwd.x * Math.sin(a) + fwd.z * Math.cos(a));
+        this.effects.slashArc(origin, d, 0x7dffb0, 4.6, { thin: 0.5, linger: 0.8 });
+        this.melees.push({ pos: p.pos.clone(), dir: d, range: 4.2, dmg: 16, arc: Math.PI / 3, life: 0.14, color: 0x7dffb0, kb: 6 });
+      }
+      this.effects.speedLines(origin, fwd, 0xd8ffe9, 8);
+      this.effects.afterimage(p.group, 0x7dffb0);
+    } else { // Raygust Thruster FULL: jet charge + huge orange arc + shield-form flash
+      p.vel.x += fwd.x * 24; p.vel.z += fwd.z * 24; p.iframes = Math.max(p.iframes, 0.35);
+      this.effects.slashArc(origin, dir, 0xff9a5c, 6, { linger: 1.4, core: 0xffe3c2 });
+      this.melees.push({ pos: p.pos.clone(), dir, range: 5, dmg: 42, arc: Math.PI / 2.2, life: 0.18, color: 0xff9a5c, kb: 17 });
+      this.effects.burst(origin, 0xff9a5c, 30, 7, 0.8, 0); this.effects.ring(p.pos, 0xff9a5c, 6);
+    }
+    this.effects.burst(origin, 0xffe97a, 20, 8, 0.9, 0);
   }
   setShield(on) {
     const p = this.player; p.shielding = on && p.trion > 0.5;
     this.shieldGroup.visible = p.shielding;
     if (p.shielding) {
+      // Raygust equipped -> the shield IS Raygust's shield form (round-9):
+      // orange hex plates (its guard-plate colors) with a green dome —
+      // canon shield-mode reads green, the plate form reads Raygust orange.
+      const ray = this.def.id === 'raygust';
+      this.shieldWall.material.color.setHex(ray ? 0xffc38a : 0xa9f2c6);
+      this.shieldWall.userData.wire.material.color.setHex(ray ? 0xffe3c2 : 0xeafff0);
+      this.shieldDomeMat.color.setHex(ray ? 0xa8e063 : 0x8ff7b6);
       this.shieldGroup.position.set(p.pos.x, p.pos.y + 1.1, p.pos.z);
       this.shieldGroup.rotation.y = p.yaw;
       const pulse = 1 + Math.sin(performance.now() / 90) * 0.045; // breathing pulse so it reads as "active"
@@ -196,7 +259,7 @@ export class TriggerSystem {
     }
   }
   clearField() { // used by direct retry: remove all live projectiles/melees and reset state
-    for (const pr of this.projectiles) this.scene.remove(pr.mesh);
+    for (const pr of this.projectiles) { this.scene.remove(pr.mesh); if (pr.glowMesh) this.scene.remove(pr.glowMesh); }
     this.projectiles = []; this.melees = [];
     this.atkCd = 0; this.skillCd = 0; this.comboStage = 0; this.comboWindow = 0;
     this.current = 0; this.refreshWeapon(); this.setShield(false);
@@ -219,34 +282,62 @@ export class TriggerSystem {
         for (let s = 0; s < pr.split; s++) {
           const d = pr.vel.clone().normalize(); const a = (s - (pr.split - 1) / 2) * 0.09;
           const nd = new THREE.Vector3(d.x * Math.cos(a) - d.z * Math.sin(a), d.y + (Math.random() - .5) * .04, d.x * Math.sin(a) + d.z * Math.cos(a));
-          this.spawnCube(pr.mesh.position, nd.normalize(), 34, pr.splitDmg || 7, { life: 1.5 });
+          this.spawnCube(pr.mesh.position, nd.normalize(), 34, pr.splitDmg || 7, { life: 1.5, color: pr.color });
         }
         this.effects.burst(pr.mesh.position, 0x9fe8ff, 6, 2, 0.3, 0);
       }
-      if (pr.life <= 0 || pr.mesh.position.y < 0) { this.scene.remove(pr.mesh); this.projectiles.splice(i, 1); continue; }
+      if (pr.life <= 0 || pr.mesh.position.y < 0) { this.scene.remove(pr.mesh); if (pr.glowMesh) this.scene.remove(pr.glowMesh); this.projectiles.splice(i, 1); continue; }
       if (pr.homing && pr.homing.alive) { const want = pr.homing.pos.clone().setY(pr.homing.pos.y + pr.homing.aimHeight).sub(pr.mesh.position).normalize().multiplyScalar(pr.vel.length()); pr.vel.lerp(want, dt * 4.2); }
       pr.vel.y -= pr.gravity * dt;
       pr.mesh.position.addScaledVector(pr.vel, dt);
-      pr.mesh.rotation.x += dt * 5; pr.mesh.rotation.y += dt * 7;
-      this.effects.trail(pr.mesh.position, 0x3fb9ff);
+      if (pr.glowMesh) { pr.glowMesh.position.copy(pr.mesh.position); pr.mesh.material.opacity = Math.max(0, pr.life / 0.4) * 0.95; pr.glowMesh.material.opacity = Math.max(0, pr.life / 0.4) * 0.4; }
+      else { pr.mesh.rotation.x += dt * 5; pr.mesh.rotation.y += dt * 7; }
+      this.effects.trail(pr.mesh.position, pr.color || 0x3fb9ff); // cube trail in the shot's own color (Asteroid splits read as glowing cube streams)
+      // Hit test vs the explicit hurtbox cylinder (round-9): horizontal
+      // distance <= hurtR + projR(0.3) AND y inside [base, base+height]
+      // (padded by projR). Replaces the old sphere-vs-aimHeight test with
+      // its generic radius — the core of the ガバガバ complaint.
       for (const e of enemies) {
         if (!e.alive) continue;
-        if (pr.mesh.position.distanceTo(e.pos.clone().setY(e.pos.y + e.aimHeight)) < e.radius + 0.95) {
-          e.takeDamage(pr.dmg, pr.vel.clone().normalize(), this.game);
-          this.scene.remove(pr.mesh); this.projectiles.splice(i, 1); break;
-        }
+        if (pr.wave && pr.hitSet.has(e.id)) continue;
+        const dx = pr.mesh.position.x - e.pos.x, dz = pr.mesh.position.z - e.pos.z;
+        const rr = e.hurtR + (pr.wave ? 0.6 : 0.3);
+        if (dx * dx + dz * dz > rr * rr) continue;
+        const py = pr.mesh.position.y, eBase = e.pos.y + e.hurtBaseY - 0.3, eTop = eBase + e.hurtH + 0.6;
+        if (py < eBase || py > eTop) continue;
+        e.takeDamage(pr.dmg, pr.vel.clone().normalize(), this.game, pr.wave ? 8 : 4);
+        this.effects.burst(pr.mesh.position, 0xcdf3ff, 5, 2.5, 0.3, 0); // small cube burst on impact
+        if (pr.wave) { pr.hitSet.add(e.id); continue; } // waves pierce; cubes are consumed
+        this.scene.remove(pr.mesh); this.projectiles.splice(i, 1); break;
       }
     }
-    // melee arcs
+    // Raygust Thruster (round-9): dashing with Raygust equipped vents a
+    // glowing thruster trail behind the player.
+    if (this.def.id === 'raygust' && this.player.dashTime > 0) {
+      const bp = this.player.pos.clone().setY(this.player.pos.y + 0.9);
+      this.effects.trail(bp, 0xff9a5c);
+      this.effects.burst(bp, 0xffb37a, 1, 0.8, 0.25, 0);
+    }
+    // melee arcs — hit test (round-9): per-swing registry (each swing hits
+    // each enemy at most once) + horizontal range vs hurtR + vertical
+    // overlap with the hurtbox + facing arc (m.arc half-angle; PI = radial).
     for (let i = this.melees.length - 1; i >= 0; i--) {
       const m = this.melees[i]; m.life -= dt;
+      const mDirH = new THREE.Vector3(m.dir.x, 0, m.dir.z); if (mDirH.lengthSq() < 0.01) mDirH.set(0, 0, 1); mDirH.normalize();
+      const bandLow = m.pos.y + (m.bandLow !== undefined ? m.bandLow : 0.25);
+      const bandHigh = m.pos.y + (m.bandHigh !== undefined ? m.bandHigh : 2.15);
       for (const e of enemies) {
         if (!e.alive || m['hit_' + e.id]) continue;
-        const to = e.pos.clone().sub(m.pos); to.y = 0; const dist = to.length();
-        if (dist < m.range + e.radius) {
-          const ang = Math.acos(THREE.MathUtils.clamp(to.normalize().dot(new THREE.Vector3(m.dir.x, 0, m.dir.z).normalize()), -1, 1));
-          if (ang < m.arc || m.arc >= Math.PI) { m['hit_' + e.id] = 1; e.takeDamage(m.dmg, m.dir, this.game, m.kb); }
+        const toX = e.pos.x - m.pos.x, toZ = e.pos.z - m.pos.z;
+        const dist = Math.hypot(toX, toZ);
+        if (dist > m.range + e.hurtR) continue;
+        const eBase = e.pos.y + e.hurtBaseY, eTop = eBase + e.hurtH;
+        if (eTop < bandLow || eBase > bandHigh) continue; // e.g. no more hitting a flying Ilgar from the ground
+        if (m.arc < Math.PI && dist > 0.01) {
+          const dot = (toX / dist) * mDirH.x + (toZ / dist) * mDirH.z;
+          if (Math.acos(THREE.MathUtils.clamp(dot, -1, 1)) > m.arc) continue; // behind / outside the swing
         }
+        m['hit_' + e.id] = 1; e.takeDamage(m.dmg, m.dir, this.game, m.kb);
       }
       if (m.life <= 0) this.melees.splice(i, 1);
     }

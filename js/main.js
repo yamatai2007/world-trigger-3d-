@@ -1,13 +1,13 @@
 // main.js — game glue: renderer/camera, input (PC + touch, any orientation),
 // mission phases, hostile projectiles, bail out, hitstop/slow-mo timescale.
 import * as THREE from 'three';
-import { buildWorld, BOSS_POS, groundHeightAt, collidesAt, camBlockedAt } from './world.js?v=8';
-import { Player } from './player.js?v=8';
-import { TriggerSystem } from './triggers.js?v=8';
-import { spawnWave, spawnBoss } from './enemies.js?v=8';
-import { Effects } from './effects.js?v=8';
-import { UI } from './ui.js?v=8';
-import { audio } from './audio.js?v=8';
+import { buildWorld, BOSS_POS, groundHeightAt, collidesAt, camBlockedAt } from './world.js?v=9';
+import { Player } from './player.js?v=9';
+import { TriggerSystem } from './triggers.js?v=9';
+import { spawnWave, spawnBoss, setHitboxDebug, PLAYER_HURT_R, PLAYER_HURT_H } from './enemies.js?v=9';
+import { Effects } from './effects.js?v=9';
+import { UI } from './ui.js?v=9';
+import { audio } from './audio.js?v=9';
 
 const canvas = document.getElementById('game-canvas');
 const quality = () => (document.querySelector('input[name="quality"]:checked')?.value || 'high');
@@ -83,7 +83,16 @@ initWorld();
 const input = { x: 0, z: 0, sprint: false };
 const keys = {};
 let attackHeld = false, shieldHeld = false;
+let hitboxDebug = false; // F9: show wireframe hurtboxes (round-9 tuning aid)
 addEventListener('keydown', e => {
+  if (e.code === 'F9') { // works in any state, incl. title
+    e.preventDefault();
+    hitboxDebug = !hitboxDebug;
+    setHitboxDebug(hitboxDebug);
+    if (game.player) game.player.setHitboxDebug(hitboxDebug);
+    if (game.state === 'playing') ui.centerMsg(hitboxDebug ? '当たり判定表示 ON' : '当たり判定表示 OFF', 800);
+    return;
+  }
   if (e.code === 'Tab') e.preventDefault(); // Tab is lock-on: never move focus
   if (e.repeat) return; keys[e.code] = true;
   if (game.state !== 'playing') return;
@@ -335,7 +344,11 @@ function animate() {
     for (let i = game.hostile.length - 1; i >= 0; i--) {
       const h = game.hostile[i]; h.life -= dt; h.mesh.position.addScaledVector(h.vel, dt);
       effects.trail(h.mesh.position, 0xffcf3f);
-      if (h.mesh.position.distanceTo(game.player.pos.clone().setY(game.player.pos.y + 1.1)) < 1) { game.player.takeDamage(h.dmg, h.mesh.position, game); h.life = 0; }
+      // Hostile hit test (round-9): distance to the player's TORSO SEGMENT
+      // (vertical line x/z = player pos, y in [0.3, PLAYER_HURT_H]) must be
+      // <= PLAYER_HURT_R + projR(0.25) — was a 1.0 sphere around one point.
+      const pp = game.player.pos, hp = h.mesh.position;
+      if (Math.hypot(hp.x - pp.x, hp.z - pp.z) < PLAYER_HURT_R + 0.25 && hp.y > pp.y + 0.3 - 0.25 && hp.y < pp.y + PLAYER_HURT_H + 0.25) { game.player.takeDamage(h.dmg, h.mesh.position, game); h.life = 0; }
       if (h.life <= 0) { scene.remove(h.mesh); game.hostile.splice(i, 1); }
     }
     if (game.player.hp < prevHp) game.damageTaken += prevHp - game.player.hp;
