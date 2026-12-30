@@ -43,6 +43,12 @@ export class TriggerSystem {
     this.game.ui.centerMsg(this.def.name, 650);
   }
   cycle() { this.switchTo((this.current + 1) % TRIGGERS.length); }
+  nearest(enemies, maxDist) {
+    const p = this.player; let best = null, bd = maxDist;
+    for (const e of enemies) { if (!e.alive) continue; const d = e.pos.distanceTo(p.pos); if (d < bd) { bd = d; best = e; } }
+    return best ? { e: best, d: bd } : null;
+  }
+  faceTarget(t) { const p = this.player; p.yaw = Math.atan2(t.e.pos.x - p.pos.x, t.e.pos.z - p.pos.z); }
   aimDir(enemies) {
     // soft aim assist: nearest enemy within 26 and in front-ish, else facing dir
     const p = this.player, origin = p.pos.clone().setY(p.pos.y + 1.35);
@@ -64,7 +70,17 @@ export class TriggerSystem {
     const stage = this.comboStage; this.comboStage = (this.comboStage + 1) % 3; this.comboWindow = 0.9;
     const mult = COMBO_MULT[stage];
     p.attackPose = 1; p.attackSide = stage === 1 ? -1 : 1;
+    // strong aim assist: face the nearest enemy; melee lunges a step toward it
+    const assist = this.nearest(enemies, def.kind === 'shot' ? 34 : 18);
+    if (assist) this.faceTarget(assist);
     const dir = this.aimDir(enemies), origin = p.pos.clone().setY(p.pos.y + 1.35);
+    if (assist && def.kind !== 'shot') {
+      const range0 = def.id === 'kogetsu' ? 4.4 : def.id === 'raygust' ? 4.0 : 3.6;
+      if (assist.d > range0 + assist.e.radius && assist.d < 10) {
+        const to = assist.e.pos.clone().sub(p.pos); to.y = 0; to.normalize();
+        p.vel.x += to.x * 13; p.vel.z += to.z * 13;
+      }
+    }
     if (def.kind === 'shot') {
       this.atkCd = 0.34;
       // Asteroid: one cube that visibly splits into a fan of bullets (stage3 = wider)
@@ -72,21 +88,22 @@ export class TriggerSystem {
       this.spawnCube(origin.clone().add(dir.clone().multiplyScalar(0.8)), dir, 30, 0, { life: 0.14, split: n, splitDmg: 7 * mult });
       audio.shoot();
     } else {
-      const range = def.id === 'kogetsu' ? 3.6 : def.id === 'raygust' ? 3.2 : 2.7;
+      const range = def.id === 'kogetsu' ? 4.4 : def.id === 'raygust' ? 4.0 : 3.6;
       const base = def.id === 'scorpion' ? 8 : def.id === 'raygust' ? 13 : 12;
       this.atkCd = def.id === 'scorpion' ? 0.24 : 0.4;
       if (def.id === 'scorpion' && stage === 2) { // third stage: blade erupts from the leg — low sweep
         this.effects.slashArc(p.pos.clone().setY(p.pos.y + 0.5), new THREE.Vector3(Math.sin(p.yaw), 0, Math.cos(p.yaw)), def.color, range);
       } else this.effects.slashArc(origin, dir, def.color, range);
       audio.slash();
-      this.melees.push({ pos: p.pos.clone(), dir, range, dmg: base * mult, arc: 1.25, life: 0.09, color: def.color, kb: stage === 2 ? 9 : 4 });
+      this.melees.push({ pos: p.pos.clone(), dir, range, dmg: base * mult, arc: 1.55, life: 0.12, color: def.color, kb: stage === 2 ? 9 : 4 });
       if (stage === 2) this.effects.addHitstop(0.045);
     }
   }
   skill(enemies) {
     const p = this.player, def = this.def;
     if (this.skillCd > 0 || !p.spendTrion(18)) return;
-    this.skillCd = 6; const dir = this.aimDir(enemies), origin = p.pos.clone().setY(p.pos.y + 1.35);
+    this.skillCd = 6; const sk = this.nearest(enemies, 34); if (sk) this.faceTarget(sk);
+    const dir = this.aimDir(enemies), origin = p.pos.clone().setY(p.pos.y + 1.35);
     p.attackPose = 1; p.attackSide = 1;
     if (def.id === 'asteroid') { // Hound: homing volley
       const target = enemies.filter(e => e.alive).sort((a, b) => a.pos.distanceTo(p.pos) - b.pos.distanceTo(p.pos))[0] || null;
@@ -150,7 +167,7 @@ export class TriggerSystem {
       this.effects.trail(pr.mesh.position, 0x3fb9ff);
       for (const e of enemies) {
         if (!e.alive) continue;
-        if (pr.mesh.position.distanceTo(e.pos.clone().setY(e.pos.y + e.aimHeight)) < e.radius + 0.5) {
+        if (pr.mesh.position.distanceTo(e.pos.clone().setY(e.pos.y + e.aimHeight)) < e.radius + 0.95) {
           e.takeDamage(pr.dmg, pr.vel.clone().normalize(), this.game);
           this.scene.remove(pr.mesh); this.projectiles.splice(i, 1); break;
         }
