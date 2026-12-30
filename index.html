@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>TRIGGER ON — 三門市防衛ミッション | World Trigger Fan Game</title>
-<link rel="stylesheet" href="css/style.css?v=6">
+<link rel="stylesheet" href="css/style.css?v=7">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#05101c">
 <meta name="mobile-web-app-capable" content="yes">
@@ -14,7 +14,7 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
 <script type="importmap">
-{ "imports": { "three": "./vendor/three.module.js?v=6" } }
+{ "imports": { "three": "./vendor/three.module.js?v=7" } }
 </script>
 </head>
 <body>
@@ -63,10 +63,8 @@
       <button class="tbtn burst" id="btn-burst">必殺<span class="cd-sweep"></span><span class="burst-pct" id="burst-pct">0%</span></button>
     </div>
     <div id="touch-secondary">
-      <button class="tbtn sec" id="btn-switch">切替</button>
       <button class="tbtn sec" id="btn-shield">盾</button>
       <button class="tbtn sec" id="btn-lock">照準</button>
-      <button class="tbtn sec" id="btn-bail">脱出</button>
     </div>
   </div>
 
@@ -79,7 +77,7 @@
       <div class="controls-help">
         <div><b>PC</b>: WASD 移動 / マウスドラッグ 視点 / 左クリックor J 攻撃(3段コンボ) / Space ジャンプ(×2で二段) / Shift 回避(無敵+残像) / K スキル / L 必殺(ゲージ100%) / E or 1-4 トリガー切替 / F シールド / G グラスホッパー / Q or Tab ロックオン / R ベイルアウト</div>
         <div><b>画質</b>: <label><input type="radio" name="quality" value="high" checked> 高（影・高解像）</label> <label><input type="radio" name="quality" value="low"> 低（モバイル軽量）</label></div>
-        <div><b>スマホ</b>: 左半分を触った場所にスティックが出ます（端まで倒すとスプリント） / 視点は自動でついてくるのでドラッグ不要 / 攻撃ボタン連打でOK（近くの敵に自動で向きます） / 「照準」ボタンでロックオン</div>
+        <div><b>スマホ</b>: 左半分を触った場所にスティックが出ます（端まで倒すとスプリント） / 視点は右半分ドラッグで操作（自動では動きません） / 攻撃ボタン連打でOK（近くの敵に自動で向きます） / 「照準」ボタンでロックオン / トリガー切替は下のスロット、ベイルアウトは一時停止（⏸）から</div>
       </div>
       <button id="start-btn" class="big-btn">トリガーオン — 出撃</button>
       <div id="start-error" class="start-error hidden"></div>
@@ -87,6 +85,16 @@
       <button id="reload-btn" class="big-btn hidden" type="button">再読み込み（キャッシュを消して読み直す）</button>
       <p class="note">ファンメイド作品です。モデル・コードはすべてオリジナル（Three.js の図形で procedurally 生成）。</p>
       <p class="note install-hint">📱 アプリ化: iPhone Safari では「共有 → ホーム画面に追加」でインストールできます（オフラインでも起動可）。</p>
+    </div>
+  </div>
+
+  <!-- Pause (round-7: bail-out lives here, off the main touch UI) -->
+  <div id="pause-panel" class="overlay hidden">
+    <div class="panel">
+      <div class="logo-sub">PAUSED</div>
+      <p class="tagline">一時停止中</p>
+      <button id="pause-resume-btn" class="big-btn">再開</button>
+      <button id="pause-bail-btn" class="big-btn">ベイルアウト</button>
     </div>
   </div>
 
@@ -156,6 +164,6 @@ if ('serviceWorker' in navigator) {
   }, 6000);
 })();
 </script>
-<script type="module" src="js/main.js?v=6"></script>
+<script type="module" src="js/main.js?v=7"></script>
 </body>
 </html>
