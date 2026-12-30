@@ -155,6 +155,43 @@ html,body { width:100%; height:100%; overflow:hidden; background:#05080e; font-f
 #pause-panel .big-btn { display:block; margin:14px auto 0; min-width:220px; }
 #pause-bail-btn { background:linear-gradient(180deg,#ffd9a8,#ff9d5c); box-shadow:0 0 18px rgba(255,160,80,.4); }
 
+/* Round-10: HP bar segment ticks every 25 (a repeating gradient overlay
+   on the bar itself, so it tracks the fill at any width) */
+.hp-bar { position:relative; }
+.hp-bar::after { content:''; position:absolute; inset:0; pointer-events:none; background:repeating-linear-gradient(90deg, transparent 0, transparent calc(25% - 2px), rgba(2,10,18,.85) calc(25% - 2px), rgba(2,10,18,.85) 25%); }
+/* Round-10: empty loadout slots in the HUD read as dimmed placeholders */
+.slot.empty { opacity:.42; border-style:dashed; }
+.slot.empty .cost { background:rgba(140,200,255,.35); color:#cfe9ff; }
+/* Round-10: bagworm button while its cooldown runs */
+#btn-bagworm.cd { opacity:.3; }
+
+/* Round-10 title: rank line + stage select + quieter secondary button */
+.rank-line { margin:10px 0 4px; font-size:15px; font-weight:800; letter-spacing:.06em; color:#ffe98a; text-shadow:0 0 10px rgba(255,200,60,.45),0 1px 2px #000; }
+#stage-select { display:flex; gap:8px; justify-content:center; flex-wrap:wrap; margin:10px 0 4px; }
+.stage-btn { pointer-events:auto; cursor:pointer; touch-action:manipulation; flex:1 1 150px; max-width:200px; padding:10px 10px 8px; border-radius:10px; border:1.5px solid rgba(140,200,255,.4); background:rgba(0,14,26,.66); color:#eaf6ff; font-size:13.5px; font-weight:700; line-height:1.45; }
+.stage-btn b { color:#8fdcff; }
+.stage-btn .stage-sub { display:block; font-size:11px; font-weight:600; opacity:.75; margin-top:2px; }
+.stage-btn.selected { border-color:#ffd94d; box-shadow:0 0 14px rgba(255,217,77,.5); color:#ffe98a; }
+.stage-btn.selected b { color:#ffe98a; }
+.stage-btn.locked { opacity:.45; cursor:default; }
+.big-btn.sub-btn { font-size:15px; padding:11px 24px; margin-top:10px; background:linear-gradient(180deg,#274b66,#12293d); color:#bfe6ff; box-shadow:0 0 14px rgba(80,190,255,.25); border:1px solid rgba(140,220,255,.5); }
+
+/* Round-10 loadout editor */
+.lo-label { text-align:left; font-size:12px; font-weight:800; letter-spacing:.14em; color:#8fdcff; margin:14px 0 6px; }
+.lo-row { display:flex; gap:8px; }
+.lo-slot { pointer-events:auto; cursor:pointer; touch-action:manipulation; flex:1; padding:12px 4px; border-radius:10px; border:1.5px solid rgba(140,200,255,.45); background:rgba(0,14,26,.66); color:#eaf6ff; font-size:13.5px; font-weight:800; }
+.lo-slot.empty { opacity:.5; border-style:dashed; font-weight:600; }
+.lo-slot.sel { border-color:#ffd94d; box-shadow:0 0 12px rgba(255,217,77,.55); color:#ffe98a; }
+#lo-picker { margin-top:14px; display:flex; flex-direction:column; gap:6px; min-height:44px; }
+.lo-hint { font-size:12.5px; opacity:.7; padding:10px 0; }
+.lo-opt { pointer-events:auto; cursor:pointer; touch-action:manipulation; text-align:left; padding:9px 12px; border-radius:8px; border:1px solid rgba(140,200,255,.35); background:rgba(0,20,38,.6); color:#eaf6ff; font-size:14px; font-weight:700; }
+.lo-opt span { display:block; font-size:11.5px; font-weight:500; opacity:.75; margin-top:1px; }
+.lo-opt:disabled { opacity:.42; cursor:default; }
+.lo-opt.clear { text-align:center; }
+.lo-note { margin-top:12px; font-size:12px; line-height:1.7; color:#ffd9a8; white-space:pre-line; text-align:left; }
+#loadout-panel .big-btn { margin-top:12px; }
+#lo-error:empty { display:none; }
+
 /* Round-3 start diagnostics */
 .start-error { margin:14px auto 0; max-width:520px; background:rgba(120,20,20,.85); border:1px solid #ff9a8a; color:#ffe9e5; border-radius:8px; padding:10px 14px; font-size:13.5px; font-weight:700; line-height:1.6; }
 .diag-banner { margin:12px auto 0; max-width:520px; background:rgba(90,70,0,.88); border:1px solid #ffd94d; color:#fff3c4; border-radius:8px; padding:8px 12px; font-size:12.5px; line-height:1.6; word-break:break-all; }
