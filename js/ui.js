@@ -1,5 +1,5 @@
 // ui.js — HUD updates, minimap, trigger slots, skill icons, messages, end screens.
-import { defaultLoadout, mainDef } from './save.js?v=10';
+import { defaultLoadout, mainDef } from './save.js?v=11';
 
 export class UI {
   constructor() {

@@ -1,8 +1,9 @@
 // enemies.js — Procedural Trion soldiers with distinct silhouettes + AI.
 // Marmod (burrow melee) / Bamster (charge) / Ilgar (flying bomber) / Rabbit (boss).
 import * as THREE from 'three';
-import { audio } from './audio.js?v=10';
-import { groundHeightAt, getColliders } from './world.js?v=10';
+import { audio } from './audio.js?v=11';
+import { groundHeightAt, getColliders } from './world.js?v=11';
+import { getModel } from './models.js?v=11';
 
 // Player hurtbox (round-9): ONE consistent cylinder for every enemy-side
 // damage test — radius 0.55, height 1.7 (see player.js PLAYER_HURT_R/H).
@@ -86,6 +87,10 @@ export class Enemy {
     this.group.scale.setScalar(0.25);
   }
   buildModel() {
+    // Round-11: prefer the Blender GLB when models.js has it loaded;
+    // any problem (not loaded yet, incomplete rig) falls back to the
+    // procedural build below — visuals only, stats/AI untouched.
+    if (this.tryGLBModel()) { this.makeHpBar(); return; }
     // Anime palette (round-9, researched — docs/anime-reference.md):
     // canon body colors DIFFER per type (Weblio/Wikipedia): Bamster is
     // WHITE, Marmod is LIGHT GRAY, Ilgar is YELLOW, Rabbit (plain) is
@@ -160,6 +165,11 @@ export class Enemy {
     // an enemy sticking to the player filled the screen with it. Now
     // sizeAttenuation:false with a small screen-fraction scale, and update()
     // only shows it when the enemy is damaged and within 20m.
+    this.makeHpBar();
+    addRimShells(g, this.isBoss ? 0xff6040 : 0xc8ff4d); // yellow-green Trion rim (red for the Rabbit)
+  }
+  // HP bar sprite (canvas) — shared by the procedural and GLB builds.
+  makeHpBar() {
     const cv = document.createElement('canvas'); cv.width = 96; cv.height = 12;
     this.hpCtx = cv.getContext('2d');
     const tex = new THREE.CanvasTexture(cv);
@@ -167,8 +177,40 @@ export class Enemy {
     this.hpSprite.scale.set(this.isBoss ? 0.12 : 0.08, this.isBoss ? 0.015 : 0.010, 1);
     this.hpSprite.visible = false;
     this.hpSprite.position.y = this.type === 'ilgar' ? 1.4 : this.type === 'bamster' ? 3.6 : this.type === 'rabbit' ? 4.4 : 1.8;
-    g.add(this.hpSprite); this.drawHp();
-    addRimShells(g, this.isBoss ? 0xff6040 : 0xc8ff4d); // yellow-green Trion rim (red for the Rabbit)
+    this.group.add(this.hpSprite); this.drawHp();
+  }
+  // Round-11 GLB build: clone the Blender scene, clone its materials
+  // (the hit-flash traverse mutates emissive per enemy, so instances
+  // must not share), and wire the named rig nodes update() drives.
+  // Returns false — leaving the group empty for the procedural build —
+  // when the model is absent or a required node is missing.
+  tryGLBModel() {
+    const src = getModel(this.type);
+    if (!src) return false;
+    const clone = src.clone(true);
+    const n = name => clone.getObjectByName(name);
+    if (this.type === 'bamster') {
+      const legs = ['legFL', 'legFR', 'legBL', 'legBR'].map(n);
+      if (legs.some(l => !l) || !n('head')) return false;
+      this.legs = legs; this.rigHead = n('head');
+    } else if (this.type === 'rabbit') {
+      if (!n('armL') || !n('armR') || !n('legL') || !n('legR')) return false;
+      this.armL = n('armL'); this.armR = n('armR'); this.legL = n('legL'); this.legR = n('legR');
+      this.rigEarL = n('earL'); this.rigEarR = n('earR');
+    } else if (this.type === 'ilgar') {
+      if (!n('wingL') || !n('wingR')) return false;
+      this.rigWingL = n('wingL'); this.rigWingR = n('wingR');
+    }
+    clone.traverse(o => {
+      if (!o.isMesh) return;
+      o.castShadow = true;
+      if (Array.isArray(o.material)) o.material = o.material.map(mt => mt && mt.clone ? mt.clone() : mt);
+      else if (o.material && o.material.clone) o.material = o.material.clone();
+    });
+    this.animParts = {};
+    this.rigRoot = clone;
+    this.group.add(clone);
+    return true;
   }
   drawHp() {
     const c = this.hpCtx; c.clearRect(0, 0, 96, 12);
@@ -280,6 +322,23 @@ export class Enemy {
     this.group.rotation.y = Math.atan2(dir.x, dir.z);
     const t = performance.now() / 1000;
     const grace = game.graceT > 0; // first 3s: enemies hold still, no attacks
+    // GLB rig animation (round-11, COSMETIC ONLY — no position, damage
+    // or timing effect): Ilgar wings flap, the Bamster's head drops
+    // into its strike telegraphs, Rabbit ears sway. Procedural models
+    // have no rigRoot and skip this.
+    if (this.rigRoot) {
+      if (this.type === 'ilgar' && this.rigWingL) {
+        const f = Math.sin(t * 6 + this.id) * 0.16;
+        this.rigWingL.rotation.z = f; this.rigWingR.rotation.z = -f;
+      } else if (this.type === 'bamster' && this.rigHead) {
+        const nod = (this.mode === 'windup' || this.mode === 'strikeWindup') ? 0.38
+          : this.mode === 'charge' ? 0.22 : Math.sin(t * 1.8 + this.id) * 0.04;
+        this.rigHead.rotation.x += (nod - this.rigHead.rotation.x) * Math.min(1, dt * 8);
+      } else if (this.type === 'rabbit' && this.rigEarL) {
+        const sway = Math.sin(t * 2.2 + this.id) * 0.06;
+        this.rigEarL.rotation.x = sway; this.rigEarR.rotation.x = -sway;
+      }
+    }
     // Bagworm cloak (round-10): the player's Trion signature leaves the
     // radar picture — ground soldiers stop approaching/attacking and
     // wander around their home point; the Ilgar keeps a patrol circle

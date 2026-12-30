@@ -5,8 +5,8 @@
 // combos, per-trigger skills, and Burst (Full Attack) resolved here.
 // All damage uses the round-9 hurtbox tests.
 import * as THREE from 'three';
-import { audio } from './audio.js?v=10';
-import { MAIN_TRIGGERS, defaultLoadout, mainDef } from './save.js?v=10';
+import { audio } from './audio.js?v=11';
+import { MAIN_TRIGGERS, defaultLoadout, mainDef } from './save.js?v=11';
 
 // Back-compat export: the main-pool catalog (ui.js used to import this).
 export const TRIGGERS = MAIN_TRIGGERS;
@@ -53,7 +53,12 @@ export class TriggerSystem {
   }
   buildWeaponMeshes() {
     const p = this.player;
-    const mk = (build) => { const grp = new THREE.Group(); build(grp); grp.visible = false; p.model.armR.add(grp); grp.position.set(0, -0.58, 0.08); return grp; };
+    // Round-11: on the GLB rig the weapons mount on the model's
+    // weaponMount node (child of armR2, sitting in the hand, grip axis
+    // along the forearm) with no offset; the procedural arm takes the
+    // mesh at its hand point (0, -0.58, 0.08) as before.
+    const mount = p.model.weaponMount || null;
+    const mk = (build) => { const grp = new THREE.Group(); build(grp); grp.visible = false; if (mount) mount.add(grp); else { p.model.armR.add(grp); grp.position.set(0, -0.58, 0.08); } return grp; };
     const basic = (c, o = .8) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o });
     const cubeCluster = (center, sat, s = 1) => (g => {
       const c = new THREE.Mesh(new THREE.BoxGeometry(0.26 * s, 0.26 * s, 0.26 * s), basic(center, .92)); g.add(c);

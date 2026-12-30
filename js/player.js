@@ -2,8 +2,9 @@
 // parts are pivot groups animated in code: idle / run / dash lean / jump / attack poses.
 // Toon Lambert materials + BackSide outline shells on main parts.
 import * as THREE from 'three';
-import { groundHeightAt, collidesAt, WORLD_SIZE } from './world.js?v=10';
-import { audio } from './audio.js?v=10';
+import { groundHeightAt, collidesAt, WORLD_SIZE } from './world.js?v=11';
+import { audio } from './audio.js?v=11';
+import { getModel } from './models.js?v=11';
 
 // Player hurtbox (round-9): ONE consistent cylinder used by every
 // enemy-side damage test (enemy melee strikes, Ilgar bombs, hostile
@@ -120,11 +121,39 @@ export function buildAgentModel() {
   return refs;
 }
 
+// Round-11 GLB rig adapter: maps the Blender model's named nodes
+// (tools/model_player.py) onto the same refs shape buildAgentModel()
+// returns, plus the two-segment joints (armL2/legL2/...) and the
+// weaponMount that triggers.js attaches weapons to. Returns null when
+// any required node is missing — the caller keeps the procedural model.
+export function buildGLBRefs(root) {
+  const n = name => root.getObjectByName(name);
+  const refs = {
+    group: root, glb: true,
+    hips: n('hips'), torso: n('torso'), head: n('head'),
+    armL: n('armL1'), armR: n('armR1'), legL: n('legL1'), legR: n('legR1'),
+    armL2: n('armL2'), armR2: n('armR2'), legL2: n('legL2'), legR2: n('legR2'),
+    weaponMount: n('weaponMount'),
+  };
+  for (const k of ['hips', 'torso', 'head', 'armL', 'armR', 'legL', 'legR', 'armL2', 'armR2', 'legL2', 'legR2', 'weaponMount']) {
+    if (!refs[k]) return null;
+  }
+  return refs;
+}
+
 export class Player {
   constructor(scene, effects) {
     this.effects = effects;
     const m = buildAgentModel();
-    this.model = m; this.group = m.group;
+    this.model = m;
+    // Round-11: this.group is a stable wrapper; the visible model
+    // (procedural today, GLB after swapToGLB) lives inside it, so the
+    // cloak cone / debug hurtbox / position / rotation / squash scale
+    // all survive a model swap untouched.
+    this.group = new THREE.Group();
+    this.modelGroup = m.group;
+    this.group.add(m.group);
+    this.usingGLB = false;
     scene.add(this.group);
     // Bagworm cloak mesh (toggled visual)
     this.cloak = new THREE.Mesh(new THREE.ConeGeometry(0.55, 1.7, 10, 1, true), new THREE.MeshLambertMaterial({ color: 0xd8dde2, transparent: true, opacity: 0.92, side: THREE.DoubleSide }));
@@ -151,6 +180,27 @@ export class Player {
     this.attackPose = 0; this.attackSide = 1;
   }
   setHitboxDebug(on) { if (this.debugBox) this.debugBox.visible = on; }
+  // Round-11: swap the procedural body for the Blender GLB once
+  // models.js has it. Weapons are children of the OLD model's arm, so
+  // the caller (main.js) must re-run TriggerSystem.buildWeaponMeshes()
+  // after a successful swap. Returns false (keeping the procedural
+  // model) when the GLB is missing or its rig is incomplete.
+  swapToGLB() {
+    if (this.usingGLB) return false;
+    const src = getModel('player');
+    if (!src) return false;
+    const clone = src.clone(true);
+    const refs = buildGLBRefs(clone);
+    if (!refs) return false;
+    clone.traverse(o => { if (o.isMesh) o.castShadow = true; });
+    this.group.remove(this.modelGroup);
+    this.group.add(clone);
+    this.modelGroup = clone;
+    this.model = refs;
+    this.usingGLB = true;
+    if (this.cloaked) this.setCloak(true); // re-apply cloak fade to the new materials
+    return true;
+  }
   // Bagworm (round-10): the white cloak cone goes on and the Trion body
   // turns semi-transparent — the agent visually leaves the radar picture.
   setCloak(on) {
@@ -159,7 +209,9 @@ export class Player {
     this.group.traverse(o => {
       if (!o.isMesh || o === this.cloak || o === this.debugBox) return;
       const mt = o.material;
-      if (mt && (mt.isMeshToonMaterial || mt.isMeshLambertMaterial)) { mt.transparent = on; mt.opacity = on ? 0.38 : 1; }
+      // GLB materials are MeshStandardMaterial (round-11); the cloak
+      // fade applies to them too. ShaderMaterials (rim shells) excluded.
+      if (mt && (mt.isMeshToonMaterial || mt.isMeshLambertMaterial || mt.isMeshStandardMaterial)) { mt.transparent = on; mt.opacity = on ? 0.38 : 1; }
     });
   }
   reset(pos) {
@@ -360,6 +412,35 @@ export class Player {
     // Landing squash: scale y dips to ~0.93 and recovers over 0.12s.
     if (this.squashT > 0) { this.squashT -= dt; const k = Math.max(0, this.squashT / 0.12); this.group.scale.set(1 + 0.035 * k, 1 - 0.07 * k, 1 + 0.035 * k); if (this.squashT <= 0) this.group.scale.set(1, 1, 1); }
     m.head.rotation.x = this.onGround ? 0 : THREE.MathUtils.clamp(-this.vel.y * 0.012, -0.25, 0.3);
+    // Two-segment rig extras (round-11 GLB): knees fold as each leg
+    // swings through, elbows stay softly bent and cock back on the
+    // attack wind-up before snapping straight through the strike. The
+    // procedural model has no *2 refs and skips all of this.
+    if (m.armL2 && !this.climbing) {
+      m.legL2.rotation.x = Math.max(0, Math.sin(ph - 1.05)) * swing * 1.15;
+      m.legR2.rotation.x = Math.max(0, Math.sin(ph + Math.PI - 1.05)) * swing * 1.15;
+      m.armL2.rotation.x = -0.38 - Math.max(0, Math.sin(ph)) * swing * 0.4;
+      m.armR2.rotation.x = -0.38 - Math.max(0, Math.sin(ph + Math.PI)) * swing * 0.4;
+      if (this.attackT < this.attackDur) {
+        const u = Math.min(1, this.attackT / this.attackDur);
+        m.armR2.rotation.x = u < 0.18 ? 0.55 * (u / 0.18) : 0.55 * (1 - (u - 0.18) / 0.82) - 0.12;
+      }
+      if (this.shielding) m.armL2.rotation.x = -0.55;
+    }
+    // Climb pose (round-11): both hands reach up the wall in alternation,
+    // knees bent against it, chest pressed in — driven on the shared
+    // refs, so it reads on the procedural and GLB rigs alike.
+    if (this.climbing) {
+      const reach = Math.sin(t * 3.4);
+      m.armL.rotation.x = -2.75 + reach * 0.35; m.armL.rotation.z = 0.12;
+      m.armR.rotation.x = -2.75 - reach * 0.35; m.armR.rotation.z = -0.12;
+      m.legL.rotation.x = -0.85 + reach * 0.28;
+      m.legR.rotation.x = -0.85 - reach * 0.28;
+      m.torso.rotation.x = 0.14;
+      if (m.armL2) { m.armL2.rotation.x = -0.5; m.armR2.rotation.x = -0.5; m.legL2.rotation.x = 0.95; m.legR2.rotation.x = 0.95; }
+    } else {
+      m.armL.rotation.z *= 0.8; // ease out the climb pose's side tilt
+    }
     // iframe flicker
     this.group.visible = !(this.iframes > 0.28 && ((t * 24) | 0) % 2 === 0);
   }

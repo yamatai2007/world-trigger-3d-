@@ -1,14 +1,15 @@
 // main.js — game glue: renderer/camera, input (PC + touch, any orientation),
 // mission phases, hostile projectiles, bail out, hitstop/slow-mo timescale.
 import * as THREE from 'three';
-import { buildWorld, BOSS_POS, groundHeightAt, collidesAt, camBlockedAt } from './world.js?v=10';
-import { Player } from './player.js?v=10';
-import { TriggerSystem } from './triggers.js?v=10';
-import { spawnWave, spawnBoss, setHitboxDebug, PLAYER_HURT_R, PLAYER_HURT_H } from './enemies.js?v=10';
-import { Effects } from './effects.js?v=10';
-import { UI } from './ui.js?v=10';
-import { audio } from './audio.js?v=10';
-import { loadSave, persistSave, applyMissionResult, stageDef, isStageUnlocked, rankFor, nextRank, isUnlocked, MAIN_TRIGGERS, SUB_TRIGGERS } from './save.js?v=10';
+import { buildWorld, BOSS_POS, groundHeightAt, collidesAt, camBlockedAt } from './world.js?v=11';
+import { Player } from './player.js?v=11';
+import { TriggerSystem } from './triggers.js?v=11';
+import { spawnWave, spawnBoss, setHitboxDebug, PLAYER_HURT_R, PLAYER_HURT_H } from './enemies.js?v=11';
+import { Effects } from './effects.js?v=11';
+import { UI } from './ui.js?v=11';
+import { audio } from './audio.js?v=11';
+import { loadSave, persistSave, applyMissionResult, stageDef, isStageUnlocked, rankFor, nextRank, isUnlocked, MAIN_TRIGGERS, SUB_TRIGGERS } from './save.js?v=11';
+import { loadModels } from './models.js?v=11';
 
 const canvas = document.getElementById('game-canvas');
 const quality = () => (document.querySelector('input[name="quality"]:checked')?.value || 'high');
@@ -142,6 +143,14 @@ function initWorld() {
   game.triggers = new TriggerSystem(scene, game.player, effects, game);
 }
 initWorld();
+
+// Round-11 GLB models (Blender, assets/*.glb): load in the background.
+// When the player model lands, swap it in and re-mount the weapons on
+// the new rig; enemies check the registry at spawn time. Any failure
+// keeps the procedural models — boot never waits on this.
+loadModels()
+  .then(() => { if (game.player && game.player.swapToGLB() && game.triggers) game.triggers.buildWeaponMeshes(); })
+  .catch(() => {});
 
 // ---------- input ----------
 const input = { x: 0, z: 0, sprint: false };
@@ -367,6 +376,38 @@ document.getElementById('pause-bail-btn').addEventListener('click', () => {
   game.state = 'playing'; // bailOut() only fires from 'playing'; it drives the normal end screen
   game.bailOut(true);
 });
+// Return to title (user request: there was no way back to the title
+// mid-game). Settles the mission through the SAME path as bail-out —
+// settleMission(false): points / stage records applied exactly once
+// (the `settled` flag makes the end-screen call a no-op), no clear
+// bonus — then clears the field (same cleanup as direct retry) and
+// reopens the title with stage select / rank / loadout refreshed from
+// the save. Wired in the pause panel AND on the end screen, which
+// previously offered only 再出撃. The main HUD gains no new buttons.
+function backToTitle() {
+  game.settleMission(false);
+  for (const e of game.enemies) scene.remove(e.group);
+  game.enemies = []; game.boss = null; game.bossesAlive = 0;
+  for (const h of game.hostile) scene.remove(h.mesh);
+  game.hostile = [];
+  game.triggers.clearField();
+  game.score = 0; game.kills = 0; game.elapsed = 0; game.damageTaken = 0; game.phase = 'soldiers';
+  game.attackers = new Set(); game.lockTarget = null; game.bagwormActive = false;
+  game.player.reset(new THREE.Vector3(0, 0, 14));
+  prevHp = 100; camYaw = Math.PI; camPitch = 0.32; camPos.set(0, 4, 24);
+  hint.step = 0; hint.t = 0; hint.done = false;
+  ui.hideBossBar();
+  ui.hud.classList.add('hidden');
+  document.getElementById('touch-controls').classList.add('hidden');
+  document.getElementById('end-screen').classList.add('hidden');
+  pausePanel.classList.add('hidden'); pauseBtn.textContent = '⏸';
+  game.state = 'title'; started = false;
+  const btn = document.getElementById('start-btn'); if (btn) btn.textContent = 'トリガーオン — 出撃';
+  document.getElementById('title-screen').classList.remove('hidden');
+  refreshTitleMeta();
+}
+document.getElementById('pause-title-btn').addEventListener('click', () => { if (game.state === 'paused') backToTitle(); });
+document.getElementById('end-title-btn').addEventListener('click', () => { if (game.state === 'ended') backToTitle(); });
 addEventListener('keydown', e => { if (e.code === 'Escape' || e.code === 'KeyP') togglePause(); });
 // ---------- title: rank line / stage select / loadout editor (round-10) ----------
 function refreshTitleMeta() {
