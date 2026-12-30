@@ -5,12 +5,12 @@
 // button on returning players' devices. Strategy now:
 //  - HTML / JS / CSS: NETWORK-FIRST (fresh code whenever online, cache
 //    only as an offline fallback), so a deployed build is picked up
-//    whole, never mixed. Module URLs also carry ?v=5 (see index.html /
-//    js imports), so even a cached entry can never pair a v5 page with
-//    pre-v5 modules.
+//    whole, never mixed. Module URLs also carry ?v=6 (see index.html /
+//    js imports), so even a cached entry can never pair a v6 page with
+//    pre-v6 modules.
 //  - vendor/ and icons (immutable, versioned by the ?v= / file name):
 //    cache-first for speed and full offline play.
-const CACHE = 'trigger-on-v5';
+const CACHE = 'trigger-on-v6';
 const ASSETS = [
   './', './index.html', './manifest.webmanifest',
   './css/style.css',

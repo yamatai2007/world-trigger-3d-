@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>TRIGGER ON — 三門市防衛ミッション | World Trigger Fan Game</title>
-<link rel="stylesheet" href="css/style.css?v=5">
+<link rel="stylesheet" href="css/style.css?v=6">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#05101c">
 <meta name="mobile-web-app-capable" content="yes">
@@ -14,7 +14,7 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
 <script type="importmap">
-{ "imports": { "three": "./vendor/three.module.js?v=5" } }
+{ "imports": { "three": "./vendor/three.module.js?v=6" } }
 </script>
 </head>
 <body>
@@ -60,9 +60,9 @@
       <button class="tbtn" id="btn-jump">跳躍</button>
       <button class="tbtn" id="btn-dash">回避</button>
       <button class="tbtn skill" id="btn-skill">スキル<span class="cd-sweep"></span></button>
+      <button class="tbtn burst" id="btn-burst">必殺<span class="cd-sweep"></span><span class="burst-pct" id="burst-pct">0%</span></button>
     </div>
     <div id="touch-secondary">
-      <button class="tbtn sec burst" id="btn-burst">必殺<span class="cd-sweep"></span></button>
       <button class="tbtn sec" id="btn-switch">切替</button>
       <button class="tbtn sec" id="btn-shield">盾</button>
       <button class="tbtn sec" id="btn-lock">照準</button>
@@ -156,6 +156,6 @@ if ('serviceWorker' in navigator) {
   }, 6000);
 })();
 </script>
-<script type="module" src="js/main.js?v=5"></script>
+<script type="module" src="js/main.js?v=6"></script>
 </body>
 </html>
