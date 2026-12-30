@@ -1,8 +1,8 @@
 // enemies.js — Procedural Trion soldiers with distinct silhouettes + AI.
 // Marmod (burrow melee) / Bamster (charge) / Ilgar (flying bomber) / Rabbit (boss).
 import * as THREE from 'three';
-import { audio } from './audio.js?v=5';
-import { groundHeightAt } from './world.js?v=5';
+import { audio } from './audio.js?v=6';
+import { groundHeightAt } from './world.js?v=6';
 
 let NEXT_ID = 1;
 const _grad = (() => { const t = new THREE.DataTexture(new Uint8Array([100, 165, 225, 255]), 4, 1, THREE.RedFormat); t.minFilter = t.magFilter = THREE.NearestFilter; t.needsUpdate = true; return t; })();

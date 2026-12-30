@@ -1,7 +1,7 @@
 // triggers.js — Trigger set with faithful patterns + 3-stage normal combos,
 // per-trigger skills, and a Burst (Full Attack). Projectiles & melee resolved here.
 import * as THREE from 'three';
-import { audio } from './audio.js?v=5';
+import { audio } from './audio.js?v=6';
 
 export const TRIGGERS = [
   { id: 'asteroid', name: 'アステロイド', key: '1', cost: 4, color: 0x66d9ff, kind: 'shot' },

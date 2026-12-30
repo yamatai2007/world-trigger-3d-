@@ -1,5 +1,5 @@
 // ui.js — HUD updates, minimap, trigger slots, skill icons, messages, end screens.
-import { TRIGGERS } from './triggers.js?v=5';
+import { TRIGGERS } from './triggers.js?v=6';
 
 export class UI {
   constructor() {
@@ -11,6 +11,7 @@ export class UI {
     this.slots = this.el('trigger-slots'); this.bossBar = this.el('boss-bar'); this.bossFill = this.el('boss-fill');
     this.center = this.el('center-msg'); this.vignette = this.el('vignette');
     this.burstFill = this.el('burst-fill'); this.burstText = this.el('burst-text');
+    this.burstPct = this.el('burst-pct'); // % label on the touch burst button itself (round-6)
     this.skillIcons = this.el('skill-icons');
     this.minimap = this.el('minimap').getContext('2d');
     this.nav = this.el('nav-marker'); this.navArrow = this.el('nav-arrow'); this.navText = this.el('nav-text');
@@ -96,6 +97,7 @@ export class UI {
     this.hpFill.style.width = (p.hp / p.maxHp * 100) + '%'; this.hpText.textContent = `${Math.ceil(p.hp)} / ${p.maxHp}`;
     this.trionFill.style.width = (p.trion / p.maxTrion * 100) + '%'; this.trionText.textContent = `${Math.floor(p.trion)}`;
     this.burstFill.style.width = p.burst + '%'; this.burstText.textContent = Math.floor(p.burst) + '%';
+    if (this.burstPct) this.burstPct.textContent = Math.floor(p.burst) + '%';
     this.skBurst?.classList.toggle('ready', p.burst >= 100);
     document.getElementById('btn-burst')?.classList.toggle('ready', p.burst >= 100);
     document.getElementById('btn-shield')?.classList.toggle('on', !!p.shielding);
