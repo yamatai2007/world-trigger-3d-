@@ -1,6 +1,16 @@
-// sw.js — offline app shell. All game files incl. vendored Three.js are local,
-// so the game is fully offline-capable after first visit.
-const CACHE = 'trigger-on-v3';
+// sw.js — offline app shell.
+// Round-3 fix: the old cache-first handler could serve a MIX of old and
+// new files after an update (e.g. new index.html with old js modules),
+// which can break the ES module graph and silently kill the start
+// button on returning players' devices. Strategy now:
+//  - HTML / JS / CSS: NETWORK-FIRST (fresh code whenever online, cache
+//    only as an offline fallback), so a deployed build is picked up
+//    whole, never mixed. Module URLs also carry ?v=4 (see index.html /
+//    js imports), so even a cached entry can never pair a v4 page with
+//    pre-v4 modules.
+//  - vendor/ and icons (immutable, versioned by the ?v= / file name):
+//    cache-first for speed and full offline play.
+const CACHE = 'trigger-on-v4';
 const ASSETS = [
   './', './index.html', './manifest.webmanifest',
   './css/style.css',
@@ -16,8 +26,25 @@ self.addEventListener('install', e => {
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
+function isCode(url) {
+  return url.origin === self.location.origin &&
+    (url.pathname.endsWith('.html') || url.pathname.endsWith('.js') || url.pathname.endsWith('.css') || url.pathname.endsWith('/'));
+}
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
+  const url = new URL(e.request.url);
+  if (isCode(url)) {
+    // network-first: fresh code wins; fall back to cache when offline
+    e.respondWith(
+      fetch(e.request).then(res => {
+        const copy = res.clone();
+        caches.open(CACHE).then(c => c.put(e.request, copy)).catch(() => {});
+        return res;
+      }).catch(() => caches.match(e.request, { ignoreSearch: true }).then(hit => hit || caches.match('./index.html')))
+    );
+    return;
+  }
+  // cache-first for vendor/, icons and everything else
   e.respondWith(
     caches.match(e.request, { ignoreSearch: true }).then(hit => {
       if (hit) return hit;

@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>TRIGGER ON — 三門市防衛ミッション | World Trigger Fan Game</title>
-<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/style.css?v=4">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#05101c">
 <meta name="mobile-web-app-capable" content="yes">
@@ -14,7 +14,7 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
 <script type="importmap">
-{ "imports": { "three": "./vendor/three.module.js" } }
+{ "imports": { "three": "./vendor/three.module.js?v=4" } }
 </script>
 </head>
 <body>
@@ -79,6 +79,9 @@
         <div><b>スマホ</b>: 左半分を触った場所にスティックが出ます / 視点は自動でついてくるのでドラッグ不要 / 攻撃ボタン連打でOK（近くの敵に自動で向きます）</div>
       </div>
       <button id="start-btn" class="big-btn">トリガーオン — 出撃</button>
+      <div id="start-error" class="start-error hidden"></div>
+      <div id="diag-banner" class="diag-banner hidden"></div>
+      <button id="reload-btn" class="big-btn hidden" type="button">再読み込み（キャッシュを消して読み直す）</button>
       <p class="note">ファンメイド作品です。モデル・コードはすべてオリジナル（Three.js の図形で procedurally 生成）。</p>
       <p class="note install-hint">📱 アプリ化: iPhone Safari では「共有 → ホーム画面に追加」でインストールできます（オフラインでも起動可）。</p>
     </div>
@@ -99,6 +102,57 @@ if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
 }
 </script>
-<script type="module" src="js/main.js"></script>
+<script>
+// ---- Fallback start path + visible diagnostics (plain script, runs BEFORE
+// the game module). Round-3 playtest: the module start button could die
+// silently (module load failure / exception in startGame), leaving the
+// title up forever with working plain-HTML controls. This script:
+//  1. records a start tap even if the module never loads,
+//  2. shows the first JS error on the title screen instead of hiding it,
+//  3. offers a self-healing reload (unregister SW + clear caches) when the
+//     module has not booted within 6 seconds.
+(function () {
+  window.__startRequested = false;
+  window.__moduleBooted = false;
+  var diagShown = false;
+  function showDiag(msg) {
+    if (diagShown) return; diagShown = true;
+    var b = document.getElementById('diag-banner');
+    if (b) { b.textContent = '⚠ ' + msg; b.classList.remove('hidden'); }
+  }
+  window.__showDiag = showDiag;
+  window.addEventListener('error', function (e) {
+    showDiag('エラー: ' + (e.message || 'スクリプトの読み込みに失敗しました'));
+  }, true);
+  window.addEventListener('unhandledrejection', function (e) {
+    showDiag('エラー: ' + ((e.reason && e.reason.message) || e.reason || '読み込みに失敗しました'));
+  });
+  var btn = document.getElementById('start-btn');
+  function onStartTap() {
+    window.__startRequested = true;
+    if (btn) btn.textContent = '出撃中…';
+    if (typeof window.__startGame === 'function') { try { window.__startGame(); } catch (err) { showDiag('開始エラー: ' + (err && err.message || err)); } }
+  }
+  if (btn) {
+    btn.addEventListener('click', onStartTap);
+    btn.addEventListener('touchend', function (e) { e.preventDefault(); onStartTap(); }, { passive: false });
+  }
+  var reloadBtn = document.getElementById('reload-btn');
+  if (reloadBtn) reloadBtn.addEventListener('click', function () {
+    reloadBtn.textContent = '再読み込み中…';
+    var jobs = [];
+    if ('serviceWorker' in navigator) jobs.push(navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.unregister(); })); }).catch(function () {}));
+    if (window.caches) jobs.push(caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); }).catch(function () {}));
+    Promise.all(jobs).then(function () { location.reload(); }, function () { location.reload(); });
+  });
+  setTimeout(function () {
+    if (!window.__moduleBooted) {
+      showDiag('読み込みに失敗しました。再読み込みしてください');
+      if (reloadBtn) reloadBtn.classList.remove('hidden');
+    }
+  }, 6000);
+})();
+</script>
+<script type="module" src="js/main.js?v=4"></script>
 </body>
 </html>
