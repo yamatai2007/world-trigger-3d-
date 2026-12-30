@@ -1,13 +1,13 @@
 // main.js — game glue: renderer/camera, input (PC + touch, any orientation),
 // mission phases, hostile projectiles, bail out, hitstop/slow-mo timescale.
 import * as THREE from 'three';
-import { buildWorld, BOSS_POS, groundHeightAt, collidesAt, camBlockedAt } from './world.js?v=6';
-import { Player } from './player.js?v=6';
-import { TriggerSystem } from './triggers.js?v=6';
-import { spawnWave, spawnBoss } from './enemies.js?v=6';
-import { Effects } from './effects.js?v=6';
-import { UI } from './ui.js?v=6';
-import { audio } from './audio.js?v=6';
+import { buildWorld, BOSS_POS, groundHeightAt, collidesAt, camBlockedAt } from './world.js?v=7';
+import { Player } from './player.js?v=7';
+import { TriggerSystem } from './triggers.js?v=7';
+import { spawnWave, spawnBoss } from './enemies.js?v=7';
+import { Effects } from './effects.js?v=7';
+import { UI } from './ui.js?v=7';
+import { audio } from './audio.js?v=7';
 
 const canvas = document.getElementById('game-canvas');
 const quality = () => (document.querySelector('input[name="quality"]:checked')?.value || 'high');
@@ -30,7 +30,7 @@ const game = {
   state: 'title', phase: 'soldiers', camYaw: Math.PI, score: 0, kills: 0, targetKills: 12,
   elapsed: 0, damageTaken: 0, enemies: [], boss: null, hostile: [],
   graceT: 0, attackers: new Set(), // grace period timer + engagement-token holders
-  lockTarget: null, // lock-on target (round-5); attacks home to it, camera softly tracks it
+  lockTarget: null, // lock-on target (round-5); marker + attack/skill homing only — the camera NEVER follows it (round-7)
   camera, scene,
   onPlayerHitEnemy(e, dmg) { this.score += Math.round(dmg); this.player.registerHit(dmg); },
   onEnemyKilled(e) {
@@ -116,14 +116,16 @@ function pollKeys() {
   const l = Math.hypot(input.x, input.z); if (l > 1) { input.x /= l; input.z /= l; }
   input.sprint = !!joy.sprint; // joystick pushed to its edge = sprint (round-5); keyboard keeps dash on Shift
 }
-// camera: manual drag OR auto-follow behind the player (drag is optional)
-let camYaw = Math.PI, camPitch = 0.32, dragging = false, lastPX = 0, lastPY = 0, lastDragT = -10;
+// camera: MANUAL DRAG ONLY (round-7 playtest: "視線が勝手に動くのやめて").
+// camYaw/camPitch change only in the two drag handlers below (mouse drag,
+// right-half touch drag) and at mission (re)start. Nothing auto-rotates
+// the view: no recenter, no follow-behind, no lock-on tracking.
+let camYaw = Math.PI, camPitch = 0.32, dragging = false, lastPX = 0, lastPY = 0;
 const camPos = new THREE.Vector3(0, 4, 24);
 canvas.addEventListener('pointerdown', e => { lastPX = e.clientX; lastPY = e.clientY; if (e.pointerType === 'mouse') { dragging = true; canvas.setPointerCapture(e.pointerId); if (e.button === 0 && game.state === 'playing') attackHeld = true; } });
 canvas.addEventListener('pointermove', e => {
   if (!dragging || e.pointerType !== 'mouse') return;
   const dx = e.clientX - lastPX, dy = e.clientY - lastPY; lastPX = e.clientX; lastPY = e.clientY;
-  if (Math.abs(dx) + Math.abs(dy) > 2) lastDragT = perfNow();
   camYaw -= dx * 0.0052; camPitch = THREE.MathUtils.clamp(camPitch + dy * 0.004, 0.02, 0.85);
 });
 // touch camera drag: right half of the screen, handled in the joy-zone pointer logic below
@@ -168,7 +170,7 @@ canvas.addEventListener('pointerdown', e => {
 canvas.addEventListener('pointermove', e => {
   if (e.pointerId !== camTouchId) return;
   const dx = e.clientX - camLX, dy = e.clientY - camLY; camLX = e.clientX; camLY = e.clientY;
-  lastDragT = perfNow(); camYaw -= dx * 0.006; camPitch = THREE.MathUtils.clamp(camPitch + dy * 0.004, 0.02, 0.85);
+  camYaw -= dx * 0.006; camPitch = THREE.MathUtils.clamp(camPitch + dy * 0.004, 0.02, 0.85);
 });
 const camTouchEnd = e => { if (e.pointerId === camTouchId) camTouchId = null; };
 canvas.addEventListener('pointerup', camTouchEnd); canvas.addEventListener('pointercancel', camTouchEnd);
@@ -184,7 +186,8 @@ function bindHold(id, down, up) {
   el.addEventListener('contextmenu', e => e.preventDefault());
 }
 // Lock-on (round-5): nearest enemy within 25m gets marked; attacks home
-// to it (triggers.assistTarget/aimDir) and the camera softly tracks it.
+// to it (triggers.assistTarget/aimDir). Round-7: the camera no longer
+// tracks the target — lock-on is marker + homing only.
 // Tapping again, target death, or drifting past 35m clears it.
 function toggleLockOn() {
   if (game.state !== 'playing') return;
@@ -196,10 +199,12 @@ function toggleLockOn() {
 bindHold('btn-attack', () => attackHeld = true, () => attackHeld = false);
 bindHold('btn-jump', () => game.state === 'playing' && game.player.jump());
 bindHold('btn-dash', () => game.state === 'playing' && game.player.tryDash(currentMoveDir()));
-bindHold('btn-switch', () => game.state === 'playing' && game.triggers.cycle());
+// Round-7 declutter: no bindHold for btn-switch / btn-bail — those buttons
+// were removed from the DOM (bindHold would throw on the null element).
+// Trigger switching lives on the trigger slots (and E / 1-4 on PC);
+// bail-out lives in the pause panel (and R on PC).
 bindHold('btn-shield', () => shieldHeld = true, () => shieldHeld = false);
 bindHold('btn-lock', () => toggleLockOn());
-bindHold('btn-bail', () => game.state === 'playing' && game.bailOut(true));
 bindHold('btn-skill', () => game.state === 'playing' && game.triggers.skill(game.enemies));
 bindHold('btn-burst', () => game.state === 'playing' && game.triggers.burst(game.enemies));
 // Lock-on marker: a spinning gold diamond hovering over the target.
@@ -269,13 +274,24 @@ document.getElementById('retry-btn').addEventListener('click', () => {
   }
 });
 const pauseBtn = document.getElementById('pause-btn');
+const pausePanel = document.getElementById('pause-panel');
+// Pause panel (round-7): pausing opens a small panel with 再開 /
+// ベイルアウト instead of just a center message — bail-out moved here
+// from the removed always-visible 脱出 button.
 function togglePause() {
   try {
-    if (game.state === 'playing') { game.state = 'paused'; pauseBtn.textContent = '▶'; ui.centerMsg('一時停止中', 60000); }
-    else if (game.state === 'paused') { game.state = 'playing'; pauseBtn.textContent = '⏸'; ui.centerMsg('再開！', 600); }
+    if (game.state === 'playing') { game.state = 'paused'; pauseBtn.textContent = '▶'; pausePanel.classList.remove('hidden'); }
+    else if (game.state === 'paused') { game.state = 'playing'; pauseBtn.textContent = '⏸'; pausePanel.classList.add('hidden'); ui.centerMsg('再開！', 600); }
   } catch (e) { console.error('togglePause failed:', e); } // state/text are set before any UI call, so no dead state
 }
 pauseBtn.addEventListener('click', togglePause);
+document.getElementById('pause-resume-btn').addEventListener('click', () => { if (game.state === 'paused') togglePause(); });
+document.getElementById('pause-bail-btn').addEventListener('click', () => {
+  if (game.state !== 'paused') return;
+  pausePanel.classList.add('hidden'); pauseBtn.textContent = '⏸';
+  game.state = 'playing'; // bailOut() only fires from 'playing'; it drives the normal end screen
+  game.bailOut(true);
+});
 addEventListener('keydown', e => { if (e.code === 'Escape' || e.code === 'KeyP') togglePause(); });
 const hint = { step: 0, t: 0, done: false };
 function startMission() {
@@ -346,26 +362,16 @@ function animate() {
     }
   }
   effects.update(rawDt);
-  // Camera (playtest defects: player left the frame after drags; view got
-  // covered by black building polygons after jump/dash/skill).
-  // - Auto-recenter: 1.2s after the last manual drag, yaw lerps back behind
-  //   the player whenever they move or attack, so the player stays framed.
-  // - The desired distance is shortened when its endpoint is inside a
-  //   building, and after smoothing the position is resolved AGAIN: while
-  //   the camera point is inside geometry it is pulled toward the player
-  //   anchor — the camera can never sit inside a building rendering black.
+  // Camera (round-7): the view direction NEVER moves on its own — camYaw /
+  // camPitch are written only by the drag handlers. What remains here is
+  // position-only work: the camera translates with the player, its desired
+  // distance is shortened when the endpoint is inside a building, and after
+  // smoothing the position is resolved AGAIN (pulled toward the player
+  // anchor while inside geometry) so it can never sit inside a building
+  // rendering black. (Removed this round: the auto-recenter lerp behind
+  // the player and the lock-on camera yaw assist.)
   if (game.player) {
-    const p = game.player.pos, pl = game.player;
-    const active = game.state === 'playing' && (Math.hypot(pl.vel.x, pl.vel.z) > 2.2 || attackHeld);
-    if (active && perfNow() - lastDragT > 1.2) {
-      // With lock-on, the camera softly yaws toward the target instead of
-      // settling behind the player (faster lerp: tracking beats framing).
-      const lt = game.lockTarget && game.lockTarget.alive ? game.lockTarget : null;
-      const targetYaw = lt ? Math.atan2(lt.pos.x - p.x, lt.pos.z - p.z) : pl.yaw;
-      let dy = targetYaw - camYaw; while (dy > Math.PI) dy -= Math.PI * 2; while (dy < -Math.PI) dy += Math.PI * 2;
-      camYaw += dy * Math.min(1, rawDt * (lt ? 3.0 : 2.1));
-      camPitch += (0.30 - camPitch) * Math.min(1, rawDt * 1.1);
-    }
+    const p = game.player.pos;
     // Lock-on diamond marker: hover + spin above the target.
     const lt2 = game.lockTarget && game.lockTarget.alive && game.state === 'playing' ? game.lockTarget : null;
     lockMarker.visible = !!lt2;
