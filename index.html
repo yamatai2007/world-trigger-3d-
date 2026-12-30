@@ -42,6 +42,9 @@
     <div id="cutin" class="hidden"><span id="cutin-text">FULL ATTACK</span></div>
     <div id="flash"></div>
     <div id="boss-bar" class="hidden"><div class="bar-label">RABBIT — ラービット</div><div class="bar boss-bar"><div id="boss-fill"></div></div></div>
+    <div id="nav-marker" class="hidden"><span id="nav-arrow">▲</span><span id="nav-text"></span></div>
+    <button id="pause-btn" title="一時停止">⏸</button>
+    <div id="hint" class="hidden"></div>
     <div id="center-msg" class="hidden"></div>
     <div id="damage-layer"></div>
     <div id="vignette"></div>
@@ -49,7 +52,7 @@
 
   <!-- Touch controls (shown on touch devices, any orientation) -->
   <div id="touch-controls" class="hidden">
-    <div id="joystick"><div id="joystick-knob"></div></div>
+    <div id="joy-zone"><div id="joy-base"><div id="joy-knob"></div></div></div>
     <div id="touch-buttons">
       <button class="tbtn" id="btn-attack">攻撃</button>
       <button class="tbtn" id="btn-jump">跳躍</button>
@@ -67,11 +70,11 @@
     <div class="panel">
       <div class="logo-sub">BORDER DEFENSE MISSION</div>
       <h1 class="logo">TRIGGER ON</h1>
-      <p class="tagline">三門市にトリオン兵が出現。各地の敵を倒し、警戒区域のラービットを撃破せよ。</p>
+      <p class="tagline">目標：トリオン兵を倒して、最後にラービットを倒せばクリア！</p>
       <div class="controls-help">
         <div><b>PC</b>: WASD 移動 / マウスドラッグ 視点 / 左クリックor J 攻撃(3段コンボ) / Space ジャンプ(×2で二段) / Shift 回避(無敵+残像) / K スキル / L 必殺(ゲージ100%) / E or 1-4 トリガー切替 / F シールド / G グラスホッパー / R ベイルアウト</div>
         <div><b>画質</b>: <label><input type="radio" name="quality" value="high" checked> 高（影・高解像）</label> <label><input type="radio" name="quality" value="low"> 低（モバイル軽量）</label></div>
-        <div><b>スマホ</b>: 左スティック 移動 / 右側ドラッグ 視点 / ボタンで攻撃・跳躍・回避・切替（縦・横どちらでも可）</div>
+        <div><b>スマホ</b>: 左半分を触った場所にスティックが出ます / 視点は自動でついてくるのでドラッグ不要 / 攻撃ボタン連打でOK（近くの敵に自動で向きます）</div>
       </div>
       <button id="start-btn" class="big-btn">トリガーオン — 出撃</button>
       <p class="note">ファンメイド作品です。モデル・コードはすべてオリジナル（Three.js の図形で procedurally 生成）。</p>
