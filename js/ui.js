@@ -13,6 +13,8 @@ export class UI {
     this.burstFill = this.el('burst-fill'); this.burstText = this.el('burst-text');
     this.skillIcons = this.el('skill-icons');
     this.minimap = this.el('minimap').getContext('2d');
+    this.nav = this.el('nav-marker'); this.navArrow = this.el('nav-arrow'); this.navText = this.el('nav-text');
+    this.hintEl = this.el('hint');
     this.buildSlots(); this.buildSkillIcons();
     this.msgTimer = null;
   }
@@ -30,6 +32,20 @@ export class UI {
     if (this.skSkillCd) { this.skSkillCd.classList.toggle('hidden', cd <= 0); this.skSkillCd.textContent = cd > 0 ? cd.toFixed(0) : ''; }
   }
   showHud() { this.hud.classList.remove('hidden'); }
+  setHint(text) { if (!this.hintEl) return; if (!text) { this.hintEl.classList.add('hidden'); return; } this.hintEl.textContent = text; this.hintEl.classList.remove('hidden'); }
+  updateNav(game) {
+    if (!this.nav) return;
+    let target = null, label = '';
+    if (game.phase === 'boss' && game.boss?.alive) { target = game.boss.pos; label = 'ラービット'; }
+    else { let bd = 1e9; for (const e of game.enemies) { if (!e.alive) continue; const d = e.pos.distanceTo(game.player.pos); if (d < bd) { bd = d; target = e.pos; } } label = '次の敵'; }
+    if (!target) { this.nav.classList.add('hidden'); return; }
+    this.nav.classList.remove('hidden');
+    const dx = target.x - game.player.pos.x, dz = target.z - game.player.pos.z;
+    const dist = Math.hypot(dx, dz);
+    const rel = Math.atan2(dx, dz) - (game.camYaw || 0);
+    this.navArrow.style.transform = `rotate(${rel}rad)`;
+    this.navText.textContent = dist < 7 ? `${label} が近い！` : `${label}まで ${Math.round(dist)}m`;
+  }
   centerMsg(text, ms = 1400) {
     this.center.textContent = text; this.center.classList.remove('hidden');
     clearTimeout(this.msgTimer); this.msgTimer = setTimeout(() => this.center.classList.add('hidden'), ms);
@@ -52,6 +68,7 @@ export class UI {
     this.objective.innerHTML = game.phase === 'boss'
       ? '⚠ 警戒区域：ラービットを撃破せよ'
       : `ミッション：トリオン兵を撃破 <b>${game.kills} / ${game.targetKills}</b>${game.kills >= game.targetKills ? '<br>→ 北東の警戒区域へ進め' : ''}`;
+    this.updateNav(game);
     this.drawMinimap(game);
   }
   drawMinimap(game) {
