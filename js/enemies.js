@@ -98,12 +98,12 @@ export class Enemy {
     // screen"): the old sprite used sizeAttenuation with a 1.9-3.4m scale, so
     // an enemy sticking to the player filled the screen with it. Now
     // sizeAttenuation:false with a small screen-fraction scale, and update()
-    // only shows it when the enemy is damaged and within 30m.
+    // only shows it when the enemy is damaged and within 20m.
     const cv = document.createElement('canvas'); cv.width = 96; cv.height = 12;
     this.hpCtx = cv.getContext('2d');
     const tex = new THREE.CanvasTexture(cv);
     this.hpSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, sizeAttenuation: false }));
-    this.hpSprite.scale.set(this.isBoss ? 0.22 : 0.15, this.isBoss ? 0.028 : 0.019, 1);
+    this.hpSprite.scale.set(this.isBoss ? 0.12 : 0.08, this.isBoss ? 0.015 : 0.010, 1);
     this.hpSprite.visible = false;
     this.hpSprite.position.y = this.type === 'ilgar' ? 1.4 : this.type === 'bamster' ? 3.6 : this.type === 'rabbit' ? 4.4 : 1.8;
     g.add(this.hpSprite); this.drawHp();
@@ -148,9 +148,9 @@ export class Enemy {
     this.group.rotation.y = Math.atan2(dir.x, dir.z);
     const t = performance.now() / 1000;
     const grace = game.graceT > 0; // first 3s: enemies hold still, no attacks
-    // HP bar: only when damaged, within 30m, and not burrow-hidden
+    // HP bar: only when damaged, within 20m, and not burrow-hidden
     const buriedNow = this.type === 'marmod' && ((t * 0.35 + this.id * 0.23) % 1) < 0.42 && dist > 5;
-    this.hpSprite.visible = this.hp < this.maxHp && dist < 30 && !buriedNow;
+    this.hpSprite.visible = this.hp < this.maxHp && dist < 20 && !buriedNow;
     if (this.type === 'ilgar') {
       p.y += ((this.flyY + Math.sin(t * 1.3 + this.id) * 0.7) - p.y) * dt * 2;
       if (!grace) {

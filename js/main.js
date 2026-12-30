@@ -271,7 +271,7 @@ let fpsAcc = 0, fpsN = 0, qLevel = 0;
 const QSTEPS = [Math.min(devicePixelRatio || 1, 2), 1.5, 1.2, 1];
 function animate() {
   requestAnimationFrame(animate);
-  const rawDt = Math.min(clock.getDelta(), 0.05);
+  const rawDt = Math.min(clock.getDelta(), 0.1); // 0.1 clamp: Node sim verified AI/physics/projectiles stay stable at dt=0.1, and slow devices dilate half as much as with 0.05
   // hitstop freezes the world briefly; slow-mo scales time
   if (effects.hitstop > 0) effects.hitstop -= rawDt;
   const timeScale = effects.hitstop > 0 ? 0 : (effects.slowmo > 0 ? 0.32 : 1);
