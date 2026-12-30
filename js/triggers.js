@@ -17,11 +17,21 @@ export class TriggerSystem {
     this.current = 0; this.atkCd = 0; this.comboStage = 0; this.comboWindow = 0;
     this.skillCd = 0; this.projectiles = []; this.melees = [];
     this.buildWeaponMeshes();
-    this.shieldMesh = new THREE.Mesh(new THREE.SphereGeometry(1.35, 6, 4, 0, Math.PI * 2, 0, Math.PI), new THREE.MeshBasicMaterial({ color: 0x7fe8ff, transparent: true, opacity: 0.34, side: THREE.DoubleSide, wireframe: false }));
-    // hexagonal shield look: use flat cylinder segment
-    this.shieldMesh.geometry = new THREE.CylinderGeometry(1.5, 1.5, 2.1, 6, 1, true, -0.7, 1.4);
-    this.shieldMesh.material.wireframe = false; this.shieldMesh.visible = false;
-    scene.add(this.shieldMesh);
+    // Shield visual (playtest defect: tapping shield showed nothing).
+    // Rebuilt as an unmissable group: a hexagonal barrier wall in front of
+    // the player (solid + wireframe hex overlay, pulsing) plus a faint dome.
+    this.shieldGroup = new THREE.Group();
+    const wallMat = new THREE.MeshBasicMaterial({ color: 0x53c8ff, transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthWrite: false });
+    this.shieldWall = new THREE.Mesh(new THREE.CircleGeometry(1.3, 6), wallMat);
+    this.shieldWall.position.set(0, 0, 1.05);
+    const wire = new THREE.Mesh(new THREE.CircleGeometry(1.32, 6), new THREE.MeshBasicMaterial({ color: 0xbdf1ff, transparent: true, opacity: 0.9, wireframe: true, depthWrite: false }));
+    wire.position.copy(this.shieldWall.position);
+    this.shieldWall.userData.wire = wire;
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(1.6, 18, 12), new THREE.MeshBasicMaterial({ color: 0x7fe8ff, transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false }));
+    this.shieldGroup.add(this.shieldWall, wire, dome);
+    this.shieldGroup.visible = false;
+    scene.add(this.shieldGroup);
+    this.shieldMesh = this.shieldGroup; // legacy alias
   }
   buildWeaponMeshes() {
     const p = this.player;
@@ -139,15 +149,34 @@ export class TriggerSystem {
     this.effects.ring(p.pos, 0xffe97a, 8); this.effects.burst(origin, 0xffe97a, 42, 8, 0.9, 0);
   }
   setShield(on) {
-    const p = this.player; p.shielding = on && p.trion > 1;
-    this.shieldMesh.visible = p.shielding;
-    if (p.shielding) { this.shieldMesh.position.copy(p.pos).y += 1.1; this.shieldMesh.rotation.y = p.yaw; }
+    const p = this.player; p.shielding = on && p.trion > 0.5;
+    this.shieldGroup.visible = p.shielding;
+    if (p.shielding) {
+      this.shieldGroup.position.set(p.pos.x, p.pos.y + 1.1, p.pos.z);
+      this.shieldGroup.rotation.y = p.yaw;
+      const pulse = 1 + Math.sin(performance.now() / 90) * 0.045; // breathing pulse so it reads as "active"
+      this.shieldWall.scale.setScalar(pulse);
+      this.shieldWall.userData.wire.scale.setScalar(pulse);
+      this.shieldWall.material.opacity = 0.38 + Math.sin(performance.now() / 90) * 0.1;
+    }
+  }
+  clearField() { // used by direct retry: remove all live projectiles/melees and reset state
+    for (const pr of this.projectiles) this.scene.remove(pr.mesh);
+    this.projectiles = []; this.melees = [];
+    this.atkCd = 0; this.skillCd = 0; this.comboStage = 0; this.comboWindow = 0;
+    this.current = 0; this.refreshWeapon(); this.setShield(false);
   }
   update(dt, enemies) {
     if (this.atkCd > 0) this.atkCd -= dt;
     if (this.skillCd > 0) this.skillCd -= dt;
     if (this.comboWindow > 0) { this.comboWindow -= dt; if (this.comboWindow <= 0) this.comboStage = 0; }
-    if (this.shieldMesh.visible) this.setShield(this.player.shielding);
+    // Shield drains Trion while held (5/s) — visible cost + feedback, and it
+    // drops automatically when Trion runs out.
+    if (this.player.shielding) {
+      this.player.trion = Math.max(0, this.player.trion - dt * 5);
+      if (this.player.trion <= 0) this.player.shielding = false;
+      this.setShield(this.player.shielding);
+    }
     // split handling + projectiles
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const pr = this.projectiles[i]; pr.life -= dt;
