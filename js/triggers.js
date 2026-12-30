@@ -1,0 +1,173 @@
+// triggers.js — Trigger set with faithful patterns + 3-stage normal combos,
+// per-trigger skills, and a Burst (Full Attack). Projectiles & melee resolved here.
+import * as THREE from 'three';
+import { audio } from './audio.js';
+
+export const TRIGGERS = [
+  { id: 'asteroid', name: 'アステロイド', key: '1', cost: 4, color: 0x66d9ff, kind: 'shot' },
+  { id: 'kogetsu', name: '弧月', key: '2', cost: 3, color: 0xffe97a, kind: 'blade' },
+  { id: 'scorpion', name: 'スコーピオン', key: '3', cost: 2, color: 0x7dffb0, kind: 'blade' },
+  { id: 'raygust', name: 'レイガスト', key: '4', cost: 4, color: 0xff9a5c, kind: 'blade' },
+];
+const COMBO_MULT = [1, 1.15, 1.5]; // normal attack stages 1/2/3
+
+export class TriggerSystem {
+  constructor(scene, player, effects, game) {
+    this.scene = scene; this.player = player; this.effects = effects; this.game = game;
+    this.current = 0; this.atkCd = 0; this.comboStage = 0; this.comboWindow = 0;
+    this.skillCd = 0; this.projectiles = []; this.melees = [];
+    this.buildWeaponMeshes();
+    this.shieldMesh = new THREE.Mesh(new THREE.SphereGeometry(1.35, 6, 4, 0, Math.PI * 2, 0, Math.PI), new THREE.MeshBasicMaterial({ color: 0x7fe8ff, transparent: true, opacity: 0.34, side: THREE.DoubleSide, wireframe: false }));
+    // hexagonal shield look: use flat cylinder segment
+    this.shieldMesh.geometry = new THREE.CylinderGeometry(1.5, 1.5, 2.1, 6, 1, true, -0.7, 1.4);
+    this.shieldMesh.material.wireframe = false; this.shieldMesh.visible = false;
+    scene.add(this.shieldMesh);
+  }
+  buildWeaponMeshes() {
+    const p = this.player;
+    const mk = (build) => { const grp = new THREE.Group(); build(grp); grp.visible = false; p.model.armR.add(grp); grp.position.set(0, -0.58, 0.08); return grp; };
+    const basic = (c, o = .8) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o });
+    this.weapons = {
+      asteroid: mk(g => { const c = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.3), basic(0x9fe8ff, .92)); g.add(c); }),
+      kogetsu: mk(g => { const b = new THREE.Mesh(new THREE.BoxGeometry(0.055, 1.55, 0.2), basic(0xffe97a, .95)); b.position.y = -0.8; g.add(b); const h = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.3, 0.09), new THREE.MeshLambertMaterial({ color: 0x222a38 })); g.add(h); }),
+      scorpion: mk(g => { const b = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.85, 0.11), basic(0x7dffb0, .95)); b.position.y = -0.45; g.add(b); }),
+      raygust: mk(g => { const b = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.05, 0.46), basic(0xff9a5c, .95)); b.position.y = -0.55; g.add(b); }),
+    };
+    this.refreshWeapon();
+  }
+  refreshWeapon() { for (const k in this.weapons) this.weapons[k].visible = TRIGGERS[this.current].id === k; }
+  get def() { return TRIGGERS[this.current]; }
+  switchTo(i) {
+    if (i === this.current || i < 0 || i > 3) return;
+    this.current = i; this.comboStage = 0; this.refreshWeapon(); audio.switchTrig();
+    this.game.ui.centerMsg(this.def.name, 650);
+  }
+  cycle() { this.switchTo((this.current + 1) % TRIGGERS.length); }
+  aimDir(enemies) {
+    // soft aim assist: nearest enemy within 26 and in front-ish, else facing dir
+    const p = this.player, origin = p.pos.clone().setY(p.pos.y + 1.35);
+    let best = null, bestScore = 1e9;
+    for (const e of enemies) { if (!e.alive) continue; const d = e.pos.distanceTo(p.pos); if (d > 30) continue; const s = d - (e.isBoss ? 6 : 0); if (s < bestScore) { bestScore = s; best = e; } }
+    if (best) return best.pos.clone().setY(best.pos.y + best.aimHeight).sub(origin).normalize();
+    return new THREE.Vector3(Math.sin(p.yaw), 0.06, Math.cos(p.yaw)).normalize();
+  }
+  spawnCube(pos, dir, speed, dmg, opts = {}) {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.3), new THREE.MeshBasicMaterial({ color: opts.color || 0x9fe8ff, transparent: true, opacity: 0.95 }));
+    mesh.position.copy(pos); this.scene.add(mesh);
+    this.projectiles.push({ mesh, vel: dir.clone().multiplyScalar(speed), dmg, life: opts.life || 1.6, friendly: true, homing: opts.homing || null, split: opts.split || 0, gravity: opts.gravity || 0, size: 1.35 });
+  }
+  attack(enemies) {
+    const p = this.player, def = this.def;
+    if (this.atkCd > 0) return;
+    if (!p.spendTrion(def.cost)) { audio.hurt(); return; }
+    if (this.comboWindow <= 0) this.comboStage = 0;
+    const stage = this.comboStage; this.comboStage = (this.comboStage + 1) % 3; this.comboWindow = 0.9;
+    const mult = COMBO_MULT[stage];
+    p.attackPose = 1; p.attackSide = stage === 1 ? -1 : 1;
+    const dir = this.aimDir(enemies), origin = p.pos.clone().setY(p.pos.y + 1.35);
+    if (def.kind === 'shot') {
+      this.atkCd = 0.34;
+      // Asteroid: one cube that visibly splits into a fan of bullets (stage3 = wider)
+      const n = stage === 2 ? 7 : 5;
+      this.spawnCube(origin.clone().add(dir.clone().multiplyScalar(0.8)), dir, 30, 0, { life: 0.14, split: n, splitDmg: 7 * mult });
+      audio.shoot();
+    } else {
+      const range = def.id === 'kogetsu' ? 3.6 : def.id === 'raygust' ? 3.2 : 2.7;
+      const base = def.id === 'scorpion' ? 8 : def.id === 'raygust' ? 13 : 12;
+      this.atkCd = def.id === 'scorpion' ? 0.24 : 0.4;
+      if (def.id === 'scorpion' && stage === 2) { // third stage: blade erupts from the leg — low sweep
+        this.effects.slashArc(p.pos.clone().setY(p.pos.y + 0.5), new THREE.Vector3(Math.sin(p.yaw), 0, Math.cos(p.yaw)), def.color, range);
+      } else this.effects.slashArc(origin, dir, def.color, range);
+      audio.slash();
+      this.melees.push({ pos: p.pos.clone(), dir, range, dmg: base * mult, arc: 1.25, life: 0.09, color: def.color, kb: stage === 2 ? 9 : 4 });
+      if (stage === 2) this.effects.addHitstop(0.045);
+    }
+  }
+  skill(enemies) {
+    const p = this.player, def = this.def;
+    if (this.skillCd > 0 || !p.spendTrion(18)) return;
+    this.skillCd = 6; const dir = this.aimDir(enemies), origin = p.pos.clone().setY(p.pos.y + 1.35);
+    p.attackPose = 1; p.attackSide = 1;
+    if (def.id === 'asteroid') { // Hound: homing volley
+      const target = enemies.filter(e => e.alive).sort((a, b) => a.pos.distanceTo(p.pos) - b.pos.distanceTo(p.pos))[0] || null;
+      for (let i = 0; i < 8; i++) { const d = dir.clone(); d.x += (Math.random() - .5) * .5; d.y += 0.25 + Math.random() * .3; d.z += (Math.random() - .5) * .5; this.spawnCube(origin, d.normalize(), 20, 9, { life: 2.4, homing: target, color: 0xffd94d }); }
+      audio.shoot();
+    } else if (def.id === 'kogetsu') { // Senkuu: extended long slash
+      this.effects.slashArc(origin, dir, 0xfff3b0, 8.5); audio.slash();
+      this.melees.push({ pos: p.pos.clone(), dir, range: 9, dmg: 30, arc: 0.75, life: 0.12, color: 0xffe97a, kb: 12 });
+      this.effects.addHitstop(0.07); this.effects.addShake(0.18);
+    } else if (def.id === 'scorpion') { // dashing double strike (air combo friendly)
+      p.vel.x += Math.sin(p.yaw) * 17; p.vel.z += Math.cos(p.yaw) * 17; if (!p.onGround) p.vel.y = Math.max(p.vel.y, 2);
+      this.effects.afterimage(p.group, 0x7dffb0); audio.dash();
+      this.melees.push({ pos: p.pos.clone(), dir, range: 3.4, dmg: 17, arc: 1.5, life: 0.14, color: 0x7dffb0, kb: 6 });
+    } else { // Raygust Thruster: forward burst + wide slash
+      p.vel.x += Math.sin(p.yaw) * 21; p.vel.z += Math.cos(p.yaw) * 21;
+      this.effects.burst(origin, 0xff9a5c, 14, 4, 0.4, 0); audio.explosion();
+      this.melees.push({ pos: p.pos.clone(), dir, range: 3.8, dmg: 24, arc: 1.5, life: 0.12, color: 0xff9a5c, kb: 13 });
+      this.effects.addShake(0.2);
+    }
+    this.game.ui.updateSkillIcons(this);
+  }
+  burst(enemies) {
+    const p = this.player;
+    if (p.burst < 100) return;
+    p.burst = 0;
+    this.effects.cutin('FULL ATTACK — ' + this.def.name.toUpperCase());
+    this.effects.flash(0.8); this.effects.addSlowmo(0.55); this.effects.addShake(0.5);
+    audio.explosion(); audio.bailout();
+    const origin = p.pos.clone().setY(p.pos.y + 1.4), dir = this.aimDir(enemies);
+    // Meteor of split cubes + radial slash waves
+    for (let i = 0; i < 26; i++) { const d = dir.clone(); d.x += (Math.random() - .5) * 1.1; d.y += (Math.random() - .3) * .7; d.z += (Math.random() - .5) * 1.1; this.spawnCube(origin, d.normalize(), 26 + Math.random() * 10, 11, { life: 1.8, color: 0xffe97a }); }
+    this.melees.push({ pos: p.pos.clone(), dir, range: 8, dmg: 55, arc: Math.PI, life: 0.2, color: 0xffe97a, kb: 16 });
+    this.effects.ring(p.pos, 0xffe97a, 8); this.effects.burst(origin, 0xffe97a, 42, 8, 0.9, 0);
+  }
+  setShield(on) {
+    const p = this.player; p.shielding = on && p.trion > 1;
+    this.shieldMesh.visible = p.shielding;
+    if (p.shielding) { this.shieldMesh.position.copy(p.pos).y += 1.1; this.shieldMesh.rotation.y = p.yaw; }
+  }
+  update(dt, enemies) {
+    if (this.atkCd > 0) this.atkCd -= dt;
+    if (this.skillCd > 0) this.skillCd -= dt;
+    if (this.comboWindow > 0) { this.comboWindow -= dt; if (this.comboWindow <= 0) this.comboStage = 0; }
+    if (this.shieldMesh.visible) this.setShield(this.player.shielding);
+    // split handling + projectiles
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const pr = this.projectiles[i]; pr.life -= dt;
+      if (pr.split && pr.life <= 0) {
+        for (let s = 0; s < pr.split; s++) {
+          const d = pr.vel.clone().normalize(); const a = (s - (pr.split - 1) / 2) * 0.09;
+          const nd = new THREE.Vector3(d.x * Math.cos(a) - d.z * Math.sin(a), d.y + (Math.random() - .5) * .04, d.x * Math.sin(a) + d.z * Math.cos(a));
+          this.spawnCube(pr.mesh.position, nd.normalize(), 34, pr.splitDmg || 7, { life: 1.5 });
+        }
+        this.effects.burst(pr.mesh.position, 0x9fe8ff, 6, 2, 0.3, 0);
+      }
+      if (pr.life <= 0 || pr.mesh.position.y < 0) { this.scene.remove(pr.mesh); this.projectiles.splice(i, 1); continue; }
+      if (pr.homing && pr.homing.alive) { const want = pr.homing.pos.clone().setY(pr.homing.pos.y + pr.homing.aimHeight).sub(pr.mesh.position).normalize().multiplyScalar(pr.vel.length()); pr.vel.lerp(want, dt * 4.2); }
+      pr.vel.y -= pr.gravity * dt;
+      pr.mesh.position.addScaledVector(pr.vel, dt);
+      pr.mesh.rotation.x += dt * 5; pr.mesh.rotation.y += dt * 7;
+      this.effects.trail(pr.mesh.position, 0x3fb9ff);
+      for (const e of enemies) {
+        if (!e.alive) continue;
+        if (pr.mesh.position.distanceTo(e.pos.clone().setY(e.pos.y + e.aimHeight)) < e.radius + 0.5) {
+          e.takeDamage(pr.dmg, pr.vel.clone().normalize(), this.game);
+          this.scene.remove(pr.mesh); this.projectiles.splice(i, 1); break;
+        }
+      }
+    }
+    // melee arcs
+    for (let i = this.melees.length - 1; i >= 0; i--) {
+      const m = this.melees[i]; m.life -= dt;
+      for (const e of enemies) {
+        if (!e.alive || m['hit_' + e.id]) continue;
+        const to = e.pos.clone().sub(m.pos); to.y = 0; const dist = to.length();
+        if (dist < m.range + e.radius) {
+          const ang = Math.acos(THREE.MathUtils.clamp(to.normalize().dot(new THREE.Vector3(m.dir.x, 0, m.dir.z).normalize()), -1, 1));
+          if (ang < m.arc || m.arc >= Math.PI) { m['hit_' + e.id] = 1; e.takeDamage(m.dmg, m.dir, this.game, m.kb); }
+        }
+      }
+      if (m.life <= 0) this.melees.splice(i, 1);
+    }
+  }
+}
