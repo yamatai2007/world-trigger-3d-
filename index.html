@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>TRIGGER ON — 三門市防衛ミッション | World Trigger Fan Game</title>
-<link rel="stylesheet" href="css/style.css?v=12">
+<link rel="stylesheet" href="css/style.css?v=13">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#05101c">
 <meta name="mobile-web-app-capable" content="yes">
@@ -14,7 +14,7 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
 <script type="importmap">
-{ "imports": { "three": "./vendor/three.module.js?v=12", "three/addons/": "./vendor/addons/" } }
+{ "imports": { "three": "./vendor/three.module.js?v=13", "three/addons/": "./vendor/addons/" } }
 </script>
 </head>
 <body>
@@ -87,9 +87,10 @@
         <div><b>グラスホッパーは標準装備</b>: 二段ジャンプはいつでも使えます（トリガーセットに入れる必要はありません）</div>
         <div><b>壁登り</b>: 建物の壁に向かって移動し続けると壁を登れます（トリオン消費）。屋根の上で戦うことも可能。登っている最中のジャンプは壁ジャンプ</div>
         <div><b>調整</b>: F9 で当たり判定（ワイヤーフレーム）を表示/非表示（デバッグ用）</div>
-        <div><b>画質</b>: <label><input type="radio" name="quality" value="high" checked> 高（影・高解像）</label> <label><input type="radio" name="quality" value="low"> 低（モバイル軽量）</label></div>
+        <div><b>画質</b>: <label><input type="radio" name="quality" value="auto" checked> 自動（推奨：端末に合わせて調整）</label> <label><input type="radio" name="quality" value="high"> 高（影・高解像）</label> <label><input type="radio" name="quality" value="low"> 低（モバイル軽量）</label></div>
         <div><b>スマホ</b>: 左半分を触った場所にスティックが出ます（端まで倒すとスプリント） / 視点は右半分ドラッグで操作（自動では動きません。上に向けると空中の敵を狙えます） / 攻撃ボタンはシューターなら長押しで大きな弾、離して発射 / 「照準」ボタンでロックオン / 「入替」ボタンで直前のトリガーへ切替、細かい切替は下のスロット / ベイルアウトは一時停止（⏸）から / トリガーの編成とプリセットはタイトルの「トリガーセット」から</div>
       </div>
+      <div id="model-status" class="model-status">モデル: 読込中…</div>
       <button id="start-btn" class="big-btn">トリガーオン — 出撃</button>
       <div id="start-error" class="start-error hidden"></div>
       <div id="diag-banner" class="diag-banner hidden"></div>
@@ -104,6 +105,7 @@
     <div class="panel">
       <div class="logo-sub">PAUSED</div>
       <p class="tagline">一時停止中</p>
+      <div id="pause-fps" class="model-status"></div>
       <button id="pause-resume-btn" class="big-btn">再開</button>
       <button id="pause-bail-btn" class="big-btn">ベイルアウト</button>
       <button id="pause-title-btn" class="big-btn sub-btn" type="button">タイトルに戻る</button>
@@ -202,6 +204,6 @@ if ('serviceWorker' in navigator) {
   }, 6000);
 })();
 </script>
-<script type="module" src="js/main.js?v=12"></script>
+<script type="module" src="js/main.js?v=13"></script>
 </body>
 </html>

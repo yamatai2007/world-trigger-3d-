@@ -5,14 +5,14 @@
 // button on returning players' devices. Strategy now:
 //  - HTML / JS / CSS: NETWORK-FIRST (fresh code whenever online, cache
 //    only as an offline fallback), so a deployed build is picked up
-//    whole, never mixed. Module URLs also carry ?v=12 (see index.html /
+//    whole, never mixed. Module URLs also carry ?v=13 (see index.html /
 //    js imports), so even a cached entry can never pair a v7 page with
 //    pre-v7 modules.
 //  - vendor/, icons and assets/*.glb (round-11 Blender models; immutable
 //    within a build, versioned by the cache name): cache-first for
 //    speed and full offline play. If a GLB is missing from the cache
 //    AND the network, models.js simply keeps the procedural models.
-const CACHE = 'trigger-on-v12';
+const CACHE = 'trigger-on-v13';
 const ASSETS = [
   './', './index.html', './manifest.webmanifest',
   './css/style.css',
