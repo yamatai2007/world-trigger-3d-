@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>TRIGGER ON — 三門市防衛ミッション | World Trigger Fan Game</title>
+<link rel="stylesheet" href="css/style.css">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#05101c">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="TRIGGER ON">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.js" } }
+</script>
+</head>
+<body>
+<div id="game-container">
+  <canvas id="game-canvas"></canvas>
+
+  <!-- HUD -->
+  <div id="hud" class="hidden">
+    <div id="hud-top-left">
+      <div class="bar-label">TRION BODY <span id="hp-text"></span></div>
+      <div class="bar hp-bar"><div id="hp-fill"></div></div>
+      <div class="bar-label">TRION <span id="trion-text"></span></div>
+      <div class="bar trion-bar"><div id="trion-fill"></div></div>
+      <div id="objective"></div>
+      <div id="combo" class="hidden"><span id="combo-count">0</span> HITS</div>
+    </div>
+    <div id="hud-top-right">
+      <canvas id="minimap" width="140" height="140"></canvas>
+      <div id="score-box">SCORE <span id="score">0</span></div>
+      <div id="timer-box">TIME <span id="timer">00:00</span></div>
+    </div>
+    <div id="trigger-slots"></div>
+    <div id="burst-wrap"><div class="bar-label">BURST <span id="burst-text">0%</span></div><div class="bar burst-bar"><div id="burst-fill"></div></div></div>
+    <div id="skill-icons"></div>
+    <div id="cutin" class="hidden"><span id="cutin-text">FULL ATTACK</span></div>
+    <div id="flash"></div>
+    <div id="boss-bar" class="hidden"><div class="bar-label">RABBIT — ラービット</div><div class="bar boss-bar"><div id="boss-fill"></div></div></div>
+    <div id="center-msg" class="hidden"></div>
+    <div id="damage-layer"></div>
+    <div id="vignette"></div>
+  </div>
+
+  <!-- Touch controls (shown on touch devices, any orientation) -->
+  <div id="touch-controls" class="hidden">
+    <div id="joystick"><div id="joystick-knob"></div></div>
+    <div id="touch-buttons">
+      <button class="tbtn" id="btn-attack">攻撃</button>
+      <button class="tbtn" id="btn-jump">跳躍</button>
+      <button class="tbtn" id="btn-dash">回避</button>
+      <button class="tbtn" id="btn-switch">切替</button>
+      <button class="tbtn small" id="btn-shield">盾</button>
+      <button class="tbtn small" id="btn-bail">脱出</button>
+      <button class="tbtn skill" id="btn-skill">スキル</button>
+      <button class="tbtn burst" id="btn-burst">必殺</button>
+    </div>
+  </div>
+
+  <!-- Title -->
+  <div id="title-screen" class="overlay">
+    <div class="panel">
+      <div class="logo-sub">BORDER DEFENSE MISSION</div>
+      <h1 class="logo">TRIGGER ON</h1>
+      <p class="tagline">三門市にトリオン兵が出現。各地の敵を倒し、警戒区域のラービットを撃破せよ。</p>
+      <div class="controls-help">
+        <div><b>PC</b>: WASD 移動 / マウスドラッグ 視点 / 左クリックor J 攻撃(3段コンボ) / Space ジャンプ(×2で二段) / Shift 回避(無敵+残像) / K スキル / L 必殺(ゲージ100%) / E or 1-4 トリガー切替 / F シールド / G グラスホッパー / R ベイルアウト</div>
+        <div><b>画質</b>: <label><input type="radio" name="quality" value="high" checked> 高（影・高解像）</label> <label><input type="radio" name="quality" value="low"> 低（モバイル軽量）</label></div>
+        <div><b>スマホ</b>: 左スティック 移動 / 右側ドラッグ 視点 / ボタンで攻撃・跳躍・回避・切替（縦・横どちらでも可）</div>
+      </div>
+      <button id="start-btn" class="big-btn">トリガーオン — 出撃</button>
+      <p class="note">ファンメイド作品です。モデル・コードはすべてオリジナル（Three.js の図形で procedurally 生成）。</p>
+      <p class="note install-hint">📱 アプリ化: iPhone Safari では「共有 → ホーム画面に追加」でインストールできます（オフラインでも起動可）。</p>
+    </div>
+  </div>
+
+  <!-- End screens -->
+  <div id="end-screen" class="overlay hidden">
+    <div class="panel">
+      <h1 id="end-title">MISSION CLEAR</h1>
+      <div id="rank" class="rank"></div>
+      <div id="end-stats"></div>
+      <button id="retry-btn" class="big-btn">もう一度出撃</button>
+    </div>
+  </div>
+</div>
+<script>
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+}
+</script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
