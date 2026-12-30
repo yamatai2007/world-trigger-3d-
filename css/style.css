@@ -9,7 +9,14 @@ html,body { width:100%; height:100%; overflow:hidden; background:#05080e; font-f
 .hidden { display:none !important; }
 
 /* HUD */
-#hud { position:absolute; inset:0; pointer-events:none; z-index:5; }
+/* Round-13 layering fix: the HUD layer stacks ABOVE #touch-controls
+   (z-index 6). #hud itself is pointer-events:none and only the slots /
+   pause button opt back in, so the touch buttons keep their events —
+   but a tap that lands on a trigger slot now hits the SLOT instead of
+   being swallowed by the full-width joystick zone underneath it (the
+   "trigger switching doesn't work" defect on narrow phones, where the
+   slot strip sits at bottom-left inside the joy-zone's rectangle). */
+#hud { position:absolute; inset:0; pointer-events:none; z-index:7; }
 #hud-top-left { position:absolute; top:calc(10px + env(safe-area-inset-top)); left:12px; width:min(300px,44vw); }
 .bar-label { font-size:11px; letter-spacing:.12em; opacity:.9; text-shadow:0 1px 3px #000; }
 .bar { height:14px; background:rgba(0,10,20,.62); border:1px solid rgba(120,220,255,.55); border-radius:3px; overflow:hidden; margin:2px 0 7px; }
@@ -149,6 +156,10 @@ html,body { width:100%; height:100%; overflow:hidden; background:#05080e; font-f
 .slot.empty .cost { background:rgba(140,200,255,.35); color:#cfe9ff; }
 /* Round-10: bagworm button while its cooldown runs */
 #btn-bagworm.cd { opacity:.3; }
+
+/* Round-13: model-load diagnostic on the title + FPS line in pause */
+.model-status { margin:10px 0 2px; font-size:12px; font-weight:700; letter-spacing:.05em; color:#8fdcff; opacity:.85; }
+#pause-fps { min-height:16px; }
 
 /* Round-10 title: rank line + stage select + quieter secondary button */
 .rank-line { margin:10px 0 4px; font-size:15px; font-weight:800; letter-spacing:.06em; color:#ffe98a; text-shadow:0 0 10px rgba(255,200,60,.45),0 1px 2px #000; }
