@@ -23,7 +23,10 @@ html,body { width:100%; height:100%; overflow:hidden; background:#05080e; font-f
 #minimap { width:min(140px,26vw); height:auto; aspect-ratio:1; background:rgba(0,14,26,.6); border:1px solid rgba(120,220,255,.5); border-radius:6px; }
 #score-box,#timer-box { font-size:13px; font-weight:700; letter-spacing:.06em; margin-top:4px; text-shadow:0 1px 3px #000; }
 #trigger-slots { position:absolute; left:50%; transform:translateX(-50%); bottom:calc(20px + env(safe-area-inset-bottom)); display:flex; gap:6px; }
-.slot { padding:6px 10px; display:flex; align-items:center; gap:5px; white-space:nowrap; pointer-events:auto; background:rgba(0,14,26,.66); border:1.5px solid rgba(140,200,255,.4); border-radius:16px; font-size:11.5px; line-height:1; }
+/* Round-12: slot tap targets are at least 56px tall — trigger switching
+   is a primary combat input now (no skill/burst buttons), so the slots
+   must be thumb-friendly, not just visible. */
+.slot { padding:6px 10px; min-height:56px; display:flex; align-items:center; gap:5px; white-space:nowrap; pointer-events:auto; background:rgba(0,14,26,.66); border:1.5px solid rgba(140,200,255,.4); border-radius:16px; font-size:11.5px; line-height:1; }
 .slot.active { border-color:#ffd94d; box-shadow:0 0 14px rgba(255,217,77,.55); color:#ffe98a; }
 .slot .cost { color:#06283f; background:#8fdcff; border-radius:8px; padding:2px 6px; font-size:10px; font-weight:800; }
 #boss-bar { position:absolute; left:50%; transform:translateX(-50%); top:calc(12px + env(safe-area-inset-top)); width:min(520px,72vw); text-align:center; }
@@ -59,22 +62,19 @@ html,body { width:100%; height:100%; overflow:hidden; background:#05080e; font-f
 /* JS-toggled pressed state (bindHold): keeps the squash visible for the
    whole hold, even while pointer capture tracks the finger off-button. */
 .tbtn.pressed { background:rgba(80,180,255,.65); transform:scale(.92); }
-/* Radial cooldown/gauge sweep, driven by the --cd custom property that
-   ui.update() sets every frame (1 = fully covered, 0 = ready/full). */
-.tbtn .cd-sweep { position:absolute; inset:0; border-radius:50%; pointer-events:none; background:conic-gradient(rgba(3,12,24,.66) calc(var(--cd,0)*1turn), rgba(3,12,24,0) calc(var(--cd,0)*1turn)); }
 /* Round-6: right-thumb fan/arc cluster (Wuthering Waves / Genshin mobile
-   convention). Attack is the thumb-rest anchor at bottom-right; dash, jump,
-   skill and burst sit on an arc around it, every center within ~170px of
-   the attack center (390x844: dash 127 / jump 150 / skill 102 / burst 167).
-   Burst moved here from the secondary column; its gauge now lives on the
-   button itself (cd-sweep wedge = un-filled fraction, % label below). */
+   convention). Attack is the thumb-rest anchor at bottom-right; dash, jump
+   and swap sit on an arc around it, every center within ~170px of the
+   attack center. Round-12: the skill/burst buttons are GONE (one trigger
+   = one function) — the 入替 (quick-swap) button took the skill button's
+   place on the arc. */
 #btn-attack { width:100px; height:100px; font-size:19px; right:calc(22px + env(safe-area-inset-right)); bottom:calc(30px + env(safe-area-inset-bottom)); border-color:#ffd94d; background:rgba(70,45,5,.55); }
 #btn-dash { width:72px; height:72px; font-size:15px; right:calc(162px + env(safe-area-inset-right)); bottom:calc(30px + env(safe-area-inset-bottom)); }
 #btn-jump { width:66px; height:66px; font-size:14px; right:calc(175px + env(safe-area-inset-right)); bottom:calc(110px + env(safe-area-inset-bottom)); }
-#btn-skill { width:74px; height:74px; font-size:14px; right:calc(39px + env(safe-area-inset-right)); bottom:calc(145px + env(safe-area-inset-bottom)); border-color:rgba(140,255,200,.8); }
-#btn-burst { width:80px; height:80px; font-size:15px; right:calc(110px + env(safe-area-inset-right)); bottom:calc(188px + env(safe-area-inset-bottom)); border-color:#ffd94d; color:#ffd94d; background:rgba(70,45,5,.5); }
-#btn-burst.ready { background:rgba(255,180,0,.55); box-shadow:0 0 18px rgba(255,200,0,.85); }
-#btn-burst .burst-pct { position:absolute; left:0; right:0; bottom:7px; font-size:9px; font-weight:800; text-align:center; color:#ffe98a; text-shadow:0 1px 2px #000; pointer-events:none; }
+#btn-swap { width:74px; height:74px; font-size:15px; right:calc(39px + env(safe-area-inset-right)); bottom:calc(145px + env(safe-area-inset-bottom)); border-color:rgba(140,255,200,.8); }
+/* Quick-swap denied feedback (ui.denySwap): a short horizontal shake. */
+@keyframes swapshake { 0%,100% { margin-right:0; } 25% { margin-right:5px; } 50% { margin-right:-4px; } 75% { margin-right:3px; } }
+#btn-swap.shake { animation:swapshake .3s ease; }
 /* Secondary controls: compact vertical column on the right edge, mid-screen.
    Kept small and translucent so the play view stays clear (playtest defect:
    8 buttons in a 2x4 grid covered ~40% of the right side). Vertically clear
@@ -93,25 +93,9 @@ html,body { width:100%; height:100%; overflow:hidden; background:#05080e; font-f
   #btn-attack { bottom:calc(16px + env(safe-area-inset-bottom)); }
   #btn-dash { bottom:calc(16px + env(safe-area-inset-bottom)); }
   #btn-jump { bottom:calc(96px + env(safe-area-inset-bottom)); }
-  #btn-skill { bottom:calc(131px + env(safe-area-inset-bottom)); }
-  #btn-burst { bottom:calc(174px + env(safe-area-inset-bottom)); }
+  #btn-swap { bottom:calc(131px + env(safe-area-inset-bottom)); }
   #touch-secondary { top:50%; }
 }
-/* Genshin/Wuthering-style skill cluster (desktop display; touch uses buttons) */
-#skill-icons { position:absolute; right:14px; bottom:calc(96px + env(safe-area-inset-bottom)); display:flex; gap:10px; }
-@media (pointer:coarse) { #skill-icons { display:none; } }
-.sk-ico { width:56px; height:56px; border-radius:50%; position:relative; background:radial-gradient(circle at 35% 30%, rgba(120,220,255,.5), rgba(4,20,38,.85)); border:1.5px solid rgba(160,225,255,.65); display:flex; align-items:center; justify-content:center; font-size:10px; font-weight:800; text-align:center; line-height:1.2; text-shadow:0 1px 2px #000; }
-.sk-ico .cd { position:absolute; inset:0; border-radius:50%; background:rgba(0,0,0,.62); display:flex; align-items:center; justify-content:center; font-size:17px; color:#fff; }
-.sk-ico.burst { border-color:#ffd94d; width:66px; height:66px; }
-.sk-ico.burst.ready { box-shadow:0 0 22px rgba(255,200,0,.85); animation:pulse 1.1s infinite; }
-#burst-wrap { position:absolute; right:14px; bottom:calc(168px + env(safe-area-inset-bottom)); width:150px; }
-/* Round-6: on touch devices the burst gauge readout lives on the burst
-   button itself (sweep wedge + % label), so the old HUD bar is hidden.
-   The elements stay in the DOM (ui.js still updates them) and the bar
-   still shows on desktop (pointer:fine), where behavior is unchanged. */
-@media (pointer:coarse) { #burst-wrap { display:none; } }
-.burst-bar { border-color:rgba(255,217,77,.7); }
-#burst-fill { background:linear-gradient(90deg,#ff9d00,#ffe97a); width:0%; }
 #flash { position:absolute; inset:0; background:#fff; opacity:0; pointer-events:none; }
 #cutin { position:absolute; left:0; right:0; top:38%; z-index:8; text-align:center; pointer-events:none; }
 #cutin span { display:inline-block; font-size:clamp(28px,7vw,58px); font-weight:900; letter-spacing:.22em; color:#fff; background:linear-gradient(90deg,transparent,rgba(10,60,110,.85) 18%,rgba(10,60,110,.85) 82%,transparent); padding:10px 9vw; text-shadow:0 0 24px rgba(120,220,255,1),0 2px 6px #000; animation:cutin .9s ease-out forwards; }
@@ -133,7 +117,7 @@ html,body { width:100%; height:100%; overflow:hidden; background:#05080e; font-f
 @media (max-width:480px) {
   #trigger-slots { left:8px; transform:none; bottom:calc(6px + env(safe-area-inset-bottom)); max-width:calc(100vw - 188px); overflow-x:auto; scrollbar-width:none; }
   #trigger-slots::-webkit-scrollbar { display:none; }
-  #trigger-slots .slot { flex:none; font-size:10px; padding:3px 6px; gap:4px; }
+  #trigger-slots .slot { flex:none; font-size:10px; padding:3px 6px; gap:4px; min-height:56px; }
   #trigger-slots .slot .cost { font-size:9px; padding:1px 5px; }
 }
 
@@ -176,6 +160,17 @@ html,body { width:100%; height:100%; overflow:hidden; background:#05080e; font-f
 .stage-btn.selected b { color:#ffe98a; }
 .stage-btn.locked { opacity:.45; cursor:default; }
 .big-btn.sub-btn { font-size:15px; padding:11px 24px; margin-top:10px; background:linear-gradient(180deg,#274b66,#12293d); color:#bfe6ff; box-shadow:0 0 14px rgba(80,190,255,.25); border:1px solid rgba(140,220,255,.5); }
+
+/* Round-12 title: preset quick-apply row under トリガーセット */
+#preset-quick { display:flex; gap:8px; justify-content:center; flex-wrap:wrap; margin-top:10px; }
+.preset-btn { pointer-events:auto; cursor:pointer; touch-action:manipulation; padding:9px 16px; border-radius:10px; border:1.5px solid rgba(140,200,255,.4); background:rgba(0,14,26,.66); color:#eaf6ff; font-size:13px; font-weight:700; }
+.preset-btn:disabled { opacity:.42; cursor:default; }
+.preset-msg { min-height:20px; margin-top:6px; font-size:12.5px; font-weight:700; color:#ffe98a; }
+.preset-msg:empty { min-height:0; margin-top:0; }
+/* Round-12 editor: preset name field + save/apply row */
+.lo-preset-edit { display:flex; gap:8px; margin-top:10px; align-items:stretch; }
+#lo-preset-name { flex:1.2; min-width:0; padding:9px 12px; border-radius:8px; border:1px solid rgba(140,200,255,.5); background:rgba(0,20,38,.8); color:#eaf6ff; font-size:14px; font-weight:700; font-family:inherit; user-select:text; -webkit-user-select:text; }
+.lo-preset-edit .lo-opt { flex:1; text-align:center; }
 
 /* Round-10 loadout editor */
 .lo-label { text-align:left; font-size:12px; font-weight:800; letter-spacing:.14em; color:#8fdcff; margin:14px 0 6px; }
