@@ -1,5 +1,5 @@
 // ui.js — HUD updates, minimap, trigger slots, skill icons, messages, end screens.
-import { TRIGGERS } from './triggers.js';
+import { TRIGGERS } from './triggers.js?v=4';
 
 export class UI {
   constructor() {

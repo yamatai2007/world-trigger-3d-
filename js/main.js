@@ -1,17 +1,27 @@
 // main.js — game glue: renderer/camera, input (PC + touch, any orientation),
 // mission phases, hostile projectiles, bail out, hitstop/slow-mo timescale.
 import * as THREE from 'three';
-import { buildWorld, BOSS_POS, groundHeightAt, collidesAt, camBlockedAt } from './world.js';
-import { Player } from './player.js';
-import { TriggerSystem } from './triggers.js';
-import { spawnWave, spawnBoss } from './enemies.js';
-import { Effects } from './effects.js';
-import { UI } from './ui.js';
-import { audio } from './audio.js';
+import { buildWorld, BOSS_POS, groundHeightAt, collidesAt, camBlockedAt } from './world.js?v=4';
+import { Player } from './player.js?v=4';
+import { TriggerSystem } from './triggers.js?v=4';
+import { spawnWave, spawnBoss } from './enemies.js?v=4';
+import { Effects } from './effects.js?v=4';
+import { UI } from './ui.js?v=4';
+import { audio } from './audio.js?v=4';
 
 const canvas = document.getElementById('game-canvas');
 const quality = () => (document.querySelector('input[name="quality"]:checked')?.value || 'high');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+} catch (e) {
+  // Top-level throw here would kill the whole module before any listener
+  // attaches (the round-3 "start button is dead" symptom). Surface it via
+  // the inline diagnostics banner, then rethrow so the fallback script's
+  // 6s boot check offers the self-healing reload.
+  if (typeof window.__showDiag === 'function') window.__showDiag('WebGLを初期化できませんでした: ' + ((e && e.message) || e));
+  throw e;
+}
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 600);
@@ -173,41 +183,71 @@ bindHold('btn-burst', () => game.state === 'playing' && game.triggers.burst(game
 // can never sit over the title/end overlays and eat the first tap.
 
 // ---------- flow ----------
-// Start button (playtest defect: first tap sometimes didn't register).
-// Both pointerup and click are wired to one idempotent starter, and the
-// touch-controls overlay is hidden while the title is up, so nothing can
-// intercept part of the button.
+// Start flow (round-3 playtest: the button could die permanently).
+// Old code set started=true FIRST and called audio.init() BEFORE hiding
+// the title, so any throw in between left the title up forever and every
+// later tap was a no-op. Now: hide the title FIRST, audio is best-effort,
+// and a startMission() failure is surfaced on screen and resets `started`
+// so the user can retry. The inline fallback script in index.html may
+// also call window.__startGame or set window.__startRequested before
+// this module finishes loading.
 let started = false;
+function showStartError(msg) {
+  const b = document.getElementById('start-error');
+  if (b) { b.textContent = msg; b.classList.remove('hidden'); }
+  if (typeof window.__showDiag === 'function') window.__showDiag(msg);
+}
 function startGame() {
   if (started) return; started = true;
-  audio.init();
-  document.getElementById('title-screen').classList.add('hidden');
-  startMission();
+  document.getElementById('title-screen').classList.add('hidden'); // FIRST: the tap always has a visible effect
+  try { audio.init(); } catch (e) { console.error('audio.init failed (continuing without audio):', e); }
+  try { startMission(); }
+  catch (e) {
+    console.error('startMission failed:', e);
+    started = false; // never leave a permanent dead state
+    document.getElementById('title-screen').classList.remove('hidden');
+    const btn = document.getElementById('start-btn'); if (btn) btn.textContent = 'トリガーオン — 出撃';
+    showStartError('開始に失敗しました: ' + ((e && e.message) || e) + ' — もう一度タップしてください');
+  }
 }
+window.__startGame = startGame;
 const startBtn = document.getElementById('start-btn');
 startBtn.addEventListener('pointerup', e => { e.preventDefault(); startGame(); });
 startBtn.addEventListener('click', startGame);
 // Direct retry (playtest defect: "もう一度出撃" only reloaded to the title).
 // Resets the whole mission state in place and starts immediately.
+// Wrapped so a failure cannot strand the user on a dead end screen: on
+// error it falls back to the title screen with `started` reset.
 document.getElementById('retry-btn').addEventListener('click', () => {
-  for (const e of game.enemies) scene.remove(e.group);
-  game.enemies = []; game.boss = null;
-  for (const h of game.hostile) scene.remove(h.mesh);
-  game.hostile = [];
-  game.triggers.clearField();
-  game.score = 0; game.kills = 0; game.elapsed = 0; game.damageTaken = 0; game.phase = 'soldiers';
-  game.attackers = new Set();
-  game.player.reset(new THREE.Vector3(0, 0, 14));
-  prevHp = 100; camYaw = Math.PI; camPitch = 0.32; camPos.set(0, 4, 24);
-  hint.step = 0; hint.t = 0; hint.done = false;
-  ui.hideBossBar();
-  document.getElementById('end-screen').classList.add('hidden');
-  startMission();
+  try {
+    for (const e of game.enemies) scene.remove(e.group);
+    game.enemies = []; game.boss = null;
+    for (const h of game.hostile) scene.remove(h.mesh);
+    game.hostile = [];
+    game.triggers.clearField();
+    game.score = 0; game.kills = 0; game.elapsed = 0; game.damageTaken = 0; game.phase = 'soldiers';
+    game.attackers = new Set();
+    game.player.reset(new THREE.Vector3(0, 0, 14));
+    prevHp = 100; camYaw = Math.PI; camPitch = 0.32; camPos.set(0, 4, 24);
+    hint.step = 0; hint.t = 0; hint.done = false;
+    ui.hideBossBar();
+    document.getElementById('end-screen').classList.add('hidden');
+    startMission();
+  } catch (e) {
+    console.error('retry failed:', e);
+    game.state = 'title'; started = false;
+    document.getElementById('end-screen').classList.add('hidden');
+    document.getElementById('title-screen').classList.remove('hidden');
+    const btn = document.getElementById('start-btn'); if (btn) btn.textContent = 'トリガーオン — 出撃';
+    showStartError('再出撃に失敗しました: ' + ((e && e.message) || e) + ' — 出撃ボタンからもう一度どうぞ');
+  }
 });
 const pauseBtn = document.getElementById('pause-btn');
 function togglePause() {
-  if (game.state === 'playing') { game.state = 'paused'; pauseBtn.textContent = '▶'; ui.centerMsg('一時停止中', 60000); }
-  else if (game.state === 'paused') { game.state = 'playing'; pauseBtn.textContent = '⏸'; ui.centerMsg('再開！', 600); }
+  try {
+    if (game.state === 'playing') { game.state = 'paused'; pauseBtn.textContent = '▶'; ui.centerMsg('一時停止中', 60000); }
+    else if (game.state === 'paused') { game.state = 'playing'; pauseBtn.textContent = '⏸'; ui.centerMsg('再開！', 600); }
+  } catch (e) { console.error('togglePause failed:', e); } // state/text are set before any UI call, so no dead state
 }
 pauseBtn.addEventListener('click', togglePause);
 addEventListener('keydown', e => { if (e.code === 'Escape' || e.code === 'KeyP') togglePause(); });
@@ -324,3 +364,9 @@ function animate() {
   renderer.render(scene, camera);
 }
 animate();
+
+// Module fully booted (listeners attached, loop running). Tell the inline
+// fallback script in index.html, and honor a start tap that arrived while
+// this module was still loading.
+window.__moduleBooted = true;
+if (window.__startRequested) startGame();
