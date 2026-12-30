@@ -37,6 +37,11 @@ export function buildAgentModel() {
     part(new THREE.BoxGeometry(0.24, 0.12, 0.26), 0x2e394d, sd * 0.36, 0.6, 0, torso, true);
     part(new THREE.BoxGeometry(0.24, 0.04, 0.26), accent, sd * 0.36, 0.67, 0, torso);
   }
+  // neck scarf (accent) + belt pouches + back glow strip: small parts that break up the "boxes" look
+  const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.055, 8, 16), M(accent)); scarf.position.set(0, 0.66, 0); scarf.rotation.x = Math.PI / 2 - 0.25; torso.add(scarf);
+  for (const sd of [-1, 1]) part(new THREE.BoxGeometry(0.11, 0.14, 0.07), 0x39465c, sd * 0.3, -0.06, 0.14, torso, true); // belt pouches
+  const backStrip = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.34, 0.02), GLOW(0x53d9ff)); backStrip.position.set(0, 0.28, -0.3); torso.add(backStrip);
+  part(new THREE.BoxGeometry(0.54, 0.05, 0.33), 0xf0f3f6, 0, 0.44, 0, torso); // chest panel top trim
   const headG = new THREE.Group(); headG.position.y = 0.72; torso.add(headG);
   part(new THREE.SphereGeometry(0.21, 18, 14), skin, 0, 0.14, 0, headG, true); // face
   // hair: cap + fringe + side locks + ahoge-like top tuft
@@ -49,6 +54,9 @@ export function buildAgentModel() {
     const spike = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.24, 6), M(hairC)); spike.position.set(hx, 0.42, hz); spike.rotation.z = rz; headG.add(spike);
   }
   const hairBand = new THREE.Mesh(new THREE.TorusGeometry(0.215, 0.018, 6, 20, Math.PI), GLOW(0xe8b13a)); hairBand.position.set(0, 0.2, 0.01); hairBand.rotation.x = 0.5; headG.add(hairBand);
+  // forehead guard plate with glowing slit (side-effect visor vibe)
+  part(new THREE.BoxGeometry(0.34, 0.07, 0.06), 0x2e394d, 0, 0.3, 0.18, headG);
+  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.02, 0.02), GLOW(0x53d9ff)); visor.position.set(0, 0.3, 0.22); headG.add(visor);
   // eyes
   const eyeMat = new THREE.MeshBasicMaterial({ color: 0x1c2f4a });
   for (const s of [-1, 1]) { const e = new THREE.Mesh(new THREE.PlaneGeometry(0.045, 0.075), eyeMat); e.position.set(s * 0.078, 0.13, 0.2); headG.add(e); }
@@ -59,6 +67,7 @@ export function buildAgentModel() {
     part(new THREE.SphereGeometry(0.075, 10, 8), skin, 0, -0.56, 0, sh);
     part(new THREE.BoxGeometry(0.16, 0.1, 0.18), accent, 0, -0.05, 0, sh);
     part(new THREE.BoxGeometry(0.19, 0.2, 0.21), 0x39465c, 0, -0.42, 0, sh, true); // forearm guard
+    const wristGlow = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.045, 0.19), GLOW(0x53d9ff)); wristGlow.position.set(0, -0.33, 0); sh.add(wristGlow); // trion wrist band
     return sh;
   }
   function leg(side) {
@@ -66,6 +75,7 @@ export function buildAgentModel() {
     part(new THREE.BoxGeometry(0.17, 0.52, 0.19), suit, 0, -0.26, 0, hip, true);
     part(new THREE.BoxGeometry(0.18, 0.42, 0.2), 0x171d29, 0, -0.72, 0, hip);
     part(new THREE.BoxGeometry(0.21, 0.16, 0.23), accent, 0, -0.52, 0, hip); // knee/shin accent
+    const shinGlow = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.04, 0.21), GLOW(0x53d9ff)); shinGlow.position.set(0, -0.66, 0); hip.add(shinGlow);
     part(new THREE.BoxGeometry(0.19, 0.1, 0.3), 0xe8ecf0, 0, -0.95, 0.04, hip); // shoe
     return hip;
   }
@@ -93,7 +103,7 @@ export class Player {
   reset(pos) {
     this.group.position.copy(pos);
     this.vel = new THREE.Vector3(); this.yaw = Math.PI; this.onGround = true;
-    this.jumps = 0; this.dashCd = 0; this.dashTime = 0; this.grassCd = 0; this.runPhase = 0;
+    this.jumps = 0; this.dashCd = 0; this.dashTime = 0; this.grassCd = 0; this.runPhase = 0; this.iframes = 0; this.hurtCd = 0; this.shielding = false;
     if (this.hp !== undefined) { this.hp = this.maxHp; this.trion = this.maxTrion; this.burst = 0; this.combo = 0; }
   }
   get pos() { return this.group.position; }
@@ -102,6 +112,7 @@ export class Player {
   registerHit(dmg) { this.combo++; this.comboTimer = 2.4; this.maxCombo = Math.max(this.maxCombo, this.combo); this.addBurst(2.2 + dmg * 0.04); }
   takeDamage(dmg, fromPos, game) {
     if (this.iframes > 0 || game.state !== 'playing') return false;
+    if (game.graceT > 0) return false; // 3s grace period after sortie: no enemy damage
     if (this.shielding && this.trion > 0) { dmg *= 0.22; this.trion = Math.max(0, this.trion - dmg * 0.35); this.effects.burst(this.pos.clone().setY(this.pos.y + 1.2), 0x7fe8ff, 5, 2.5, 0.3, 0); audio.shieldUp(); }
     this.hp -= dmg; this.iframes = 0.45; this.combo = 0;
     this.effects.damageNumber(this.pos.clone().setY(this.pos.y + 2.1), dmg, game.camera, 'hurt');
@@ -134,8 +145,14 @@ export class Player {
     const moving = move.lengthSq() > 0.001;
     if (moving && this.dashTime <= 0) {
       move.normalize();
+      // Camera-relative transform. input.x = strafe-right, input.z = forward
+      // (joystick up / W). Camera sits at player - (sinYaw, cosYaw)*dist and
+      // looks toward +(sinYaw, cosYaw), so forward = (sin, cos) and
+      // right = (-cos, sin). The previous formula negated both axes, so
+      // "up" ran the character INTO the camera (and into the building
+      // behind the spawn) — the root cause of the "joystick doesn't move" report.
       const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
-      const wx = move.x * cos - move.z * sin, wz = -move.x * sin - move.z * cos;
+      const wx = sin * move.z - cos * move.x, wz = cos * move.z + sin * move.x;
       const targetYaw = Math.atan2(wx, wz);
       let dy = targetYaw - this.yaw; while (dy > Math.PI) dy -= Math.PI * 2; while (dy < -Math.PI) dy += Math.PI * 2;
       this.yaw += dy * Math.min(1, dt * 14);
