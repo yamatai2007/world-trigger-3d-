@@ -17,12 +17,18 @@ export class Enemy {
     this.group = new THREE.Group(); this.group.position.copy(pos); scene.add(this.group);
     this.pos = this.group.position; this.alive = true; this.flash = 0; this.stateT = Math.random() * 2;
     this.vel = new THREE.Vector3(); this.home = pos.clone();
+    // Rebalanced after playtest (was: bail-out in 7-9s). Enemy DPS is now
+    // budgeted: marmod 4dmg/2.9s cycle ≈1.4, bamster 8dmg/~6s ≈1.3,
+    // ilgar 6dmg/3.6s ≈1.7 (telegraphed, avoidable), rabbit slash 12dmg/1.5s.
+    // Combined with the 1-attacker engagement token (see update()), an idle
+    // new player survives ~90s; a fighting player kills a marmod in ~4 hits.
     const stats = {
-      marmod: { hp: 42, speed: 4.6, dmg: 9, radius: 0.85, aim: 0.6, score: 100 },
-      bamster: { hp: 120, speed: 3.1, dmg: 16, radius: 1.6, aim: 1.2, score: 250 },
-      ilgar: { hp: 60, speed: 5.2, dmg: 10, radius: 1.3, aim: 0.4, score: 300 },
-      rabbit: { hp: 620, speed: 6.4, dmg: 20, radius: 1.35, aim: 1.5, score: 2000 },
+      marmod: { hp: 42, speed: 2.6, dmg: 4, radius: 0.85, aim: 0.6, score: 100 },
+      bamster: { hp: 120, speed: 2.2, dmg: 8, radius: 1.6, aim: 1.2, score: 250 },
+      ilgar: { hp: 60, speed: 5.2, dmg: 6, radius: 1.3, aim: 0.4, score: 300 },
+      rabbit: { hp: 620, speed: 5.4, dmg: 12, radius: 1.35, aim: 1.5, score: 2000 },
     }[type];
+    this.mode = 'approach'; this.modeT = 0; this.windup = 0;
     Object.assign(this, { maxHp: stats.hp, hp: stats.hp, speed: stats.speed, dmg: stats.dmg, radius: stats.radius, aimHeight: stats.aim, score: stats.score });
     this.isBoss = type === 'rabbit'; this.flyY = type === 'ilgar' ? 8 + Math.random() * 3 : 0;
     this.buildModel();
@@ -70,12 +76,35 @@ export class Enemy {
       eyeAt(-0.14, 2.8, 0.38, 0.07); eyeAt(0.14, 2.8, 0.38, 0.07);
       this.animParts = { torso };
     }
-    // HP bar sprite (canvas)
+    // --- extra silhouette detail (graphics pass) ---
+    const glowY = new THREE.MeshBasicMaterial({ color: 0xffcf3f });
+    if (this.type === 'marmod') {
+      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.55, 6), M(0xd8dde2)); horn.position.set(0, 0.72, 1.05); horn.rotation.x = 1.25; g.add(horn); // nose drill
+      const tail = bx(0.18, 0.18, 0.8, dark, 0, 0.5, -1.15, g); tail.rotation.x = -0.35;
+      const band = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.09, 0.06), glowY); band.position.set(0, 0.86, 0.92); g.add(band); // glowing eye band
+    } else if (this.type === 'bamster') {
+      for (const sd of [-1, 1]) { bx(0.9, 0.5, 1.5, 0x39424e, sd * 1.05, 2.85, 0.6, g); const st = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.16, 2.2), glowY); st.position.set(sd * 1.5, 1.95, 0, g); g.add(st); } // shoulder armor + glow seams
+      const crest = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.9, 6), M(0xd8dde2)); crest.position.set(0, 2.35, 2.2); crest.rotation.x = -0.3; g.add(crest);
+    } else if (this.type === 'ilgar') {
+      const fin = bx(0.16, 0.9, 0.7, dark, 0, 0.35, -1.35, g); fin.rotation.x = 0.3;
+      bx(3.4, 0.08, 0.34, 0xffcf3f, 0, -0.14, -0.7, g); // second wing stripe (underside)
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.05, 6, 14), glowY); ring.position.set(0, -0.4, 0.58); g.add(ring); // eye ring
+    } else {
+      bx(0.8, 0.5, 0.1, 0xb9c2cc, 0, 0.95, 0.3, g); bx(0.8, 0.5, 0.1, 0xb9c2cc, 0, 0.95, -0.3, g); // waist cloth (front/back)
+      const blade = bx(0.05, 0.85, 0.16, 0xffcf3f, 0.78, 1.55, 0.28, g); blade.rotation.x = 0.5; // arm blade (glow)
+      const coreRing = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.045, 6, 16), glowY); coreRing.position.set(0, 1.9, 0.34); g.add(coreRing);
+    }
+    // HP bar sprite (canvas). FIX (playtest: "giant yellow bar across the
+    // screen"): the old sprite used sizeAttenuation with a 1.9-3.4m scale, so
+    // an enemy sticking to the player filled the screen with it. Now
+    // sizeAttenuation:false with a small screen-fraction scale, and update()
+    // only shows it when the enemy is damaged and within 30m.
     const cv = document.createElement('canvas'); cv.width = 96; cv.height = 12;
     this.hpCtx = cv.getContext('2d');
     const tex = new THREE.CanvasTexture(cv);
-    this.hpSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false }));
-    this.hpSprite.scale.set(this.isBoss ? 3.4 : 1.9, 0.24, 1);
+    this.hpSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, sizeAttenuation: false }));
+    this.hpSprite.scale.set(this.isBoss ? 0.22 : 0.15, this.isBoss ? 0.028 : 0.019, 1);
+    this.hpSprite.visible = false;
     this.hpSprite.position.y = this.type === 'ilgar' ? 1.4 : this.type === 'bamster' ? 3.6 : this.type === 'rabbit' ? 4.4 : 1.8;
     g.add(this.hpSprite); this.drawHp();
   }
@@ -100,6 +129,7 @@ export class Enemy {
   }
   die(game) {
     this.alive = false;
+    game.attackers?.delete(this.id);
     game.effects.burst(this.pos.clone().setY(this.pos.y + this.aimHeight), 0x9fe8ff, this.isBoss ? 70 : 30, this.isBoss ? 8 : 5.5, 0.95);
     game.effects.burst(this.pos.clone().setY(this.pos.y + this.aimHeight), 0xffcf3f, 18, 4, 0.7);
     game.effects.ring(this.pos, 0x9fe8ff, this.isBoss ? 7 : 3);
@@ -112,75 +142,116 @@ export class Enemy {
     if (!this.alive) return;
     const player = game.player, p = this.pos;
     this.stateT -= dt;
+    if (this.modeT > 0) this.modeT -= dt;
     if (this.flash > 0) { this.flash -= dt; this.group.traverse(o => { if (o.isMesh && o.material.emissive) o.material.emissive.setHex(this.flash > 0 ? 0x664422 : 0x000000); }); }
     const toP = player.pos.clone().sub(p); toP.y = 0; const dist = toP.length(); const dir = dist > 0.01 ? toP.clone().normalize() : new THREE.Vector3();
     this.group.rotation.y = Math.atan2(dir.x, dir.z);
     const t = performance.now() / 1000;
+    const grace = game.graceT > 0; // first 3s: enemies hold still, no attacks
+    // HP bar: only when damaged, within 30m, and not burrow-hidden
+    const buriedNow = this.type === 'marmod' && ((t * 0.35 + this.id * 0.23) % 1) < 0.42 && dist > 5;
+    this.hpSprite.visible = this.hp < this.maxHp && dist < 30 && !buriedNow;
     if (this.type === 'ilgar') {
       p.y += ((this.flyY + Math.sin(t * 1.3 + this.id) * 0.7) - p.y) * dt * 2;
-      if (dist < 55 && dist > 10) { p.addScaledVector(dir, this.speed * dt); }
-      else if (dist <= 10) { p.x += Math.sin(t * 0.7 + this.id) * dt * 3; p.z += Math.cos(t * 0.6 + this.id) * dt * 3; }
-      if (this.stateT <= 0 && dist < 30) { // bombing run: telegraphed explosion at player feet
-        this.stateT = 2.6;
-        const target = player.pos.clone();
-        const ringM = new THREE.Mesh(new THREE.RingGeometry(1.7, 2, 24), new THREE.MeshBasicMaterial({ color: 0xff5544, transparent: true, opacity: 0.8, side: THREE.DoubleSide }));
-        ringM.rotation.x = -Math.PI / 2; ringM.position.copy(target).y = groundHeightAt(target.x, target.z, 99) + 0.1; this.scene.add(ringM);
-        setTimeout(() => {
-          this.scene.remove(ringM); if (game.state !== 'playing') return;
-          game.effects.burst(target.clone().setY(target.y + 0.6), 0xff8844, 26, 6, 0.6); game.effects.addShake(0.3); audio.explosion();
-          if (player.pos.distanceTo(target) < 2.4 && Math.abs(player.pos.y - target.y) < 2.2) player.takeDamage(this.dmg, p, game);
-        }, 800);
+      if (!grace) {
+        if (dist < 55 && dist > 10) { p.addScaledVector(dir, this.speed * dt); }
+        else if (dist <= 10) { p.x += Math.sin(t * 0.7 + this.id) * dt * 3; p.z += Math.cos(t * 0.6 + this.id) * dt * 3; }
+        if (this.stateT <= 0 && dist < 34) { // bombing: 1.1s telegraph ring, then blast
+          this.stateT = 3.6;
+          const target = player.pos.clone();
+          const ringM = new THREE.Mesh(new THREE.RingGeometry(1.7, 2, 24), new THREE.MeshBasicMaterial({ color: 0xff5544, transparent: true, opacity: 0.8, side: THREE.DoubleSide }));
+          ringM.rotation.x = -Math.PI / 2; ringM.position.copy(target).y = groundHeightAt(target.x, target.z, 99) + 0.1; this.scene.add(ringM);
+          setTimeout(() => {
+            this.scene.remove(ringM); if (game.state !== 'playing') return;
+            game.effects.burst(target.clone().setY(target.y + 0.6), 0xff8844, 26, 6, 0.6); game.effects.addShake(0.3); audio.explosion();
+            if (player.pos.distanceTo(target) < 2.2 && Math.abs(player.pos.y - target.y) < 2.2) player.takeDamage(this.dmg, p, game);
+          }, 1100);
+        }
       }
       return;
     }
-    // ground enemies: friction + movement
+    // ground enemies: knockback friction + separation (never overlap the player)
     this.vel.x *= Math.max(0, 1 - dt * 6); this.vel.z *= Math.max(0, 1 - dt * 6);
     p.addScaledVector(this.vel, dt);
-    if (this.type === 'marmod') {
-      // burrow cycle: sink, move fast underground, pop up near player
-      const cycle = (t * 0.35 + this.id * 0.23) % 1;
-      const buried = cycle < 0.42 && dist > 5;
-      this.group.position.y = buried ? -0.85 : 0;
-      this.hpSprite.visible = !buried;
-      const sp = buried ? this.speed * 1.9 : this.speed;
-      if (dist < 46 && dist > 1.4) p.addScaledVector(dir, sp * dt);
-      if (!buried && dist < 1.9 && this.stateT <= 0) { this.stateT = 1.1; player.takeDamage(this.dmg, p, game); }
-    } else if (this.type === 'bamster') {
-      for (let i = 0; i < this.legs.length; i++) this.legs[i].rotation.x = Math.sin(t * 5 + i * Math.PI) * (dist < 40 ? 0.4 : 0);
-      if (this.stateT <= -2.2 && dist < 26 && dist > 6) { this.stateT = 1.0; audio.alarm(); } // wind-up
-      if (this.stateT > 0 && this.stateT < 1.0 && dist > 3) { p.addScaledVector(dir, 13.5 * dt); if (dist < 3.4) { player.takeDamage(this.dmg, p, game); this.stateT = -2.2; } }
-      else { if (dist < 40 && dist > 3.2) p.addScaledVector(dir, this.speed * dt); if (this.stateT <= -2.2 + 0.01) this.stateT = -2.2 + Math.random(); if (this.stateT < -3.4) this.stateT = 0.5; }
-      if (this.stateT <= 0 && this.stateT > -2.2 && dist <= 3.4) { player.takeDamage(this.dmg, p, game); this.stateT = -1.4; }
-    } else if (this.type === 'rabbit') {
-      const phase = this.hp < this.maxHp * 0.5 ? 1.35 : 1;
-      this.legL.rotation.x = Math.sin(t * 9) * 0.5; this.legR.rotation.x = Math.sin(t * 9 + Math.PI) * 0.5;
-      if (this.stateT <= 0) {
-        this.stateT = 1.15 / phase;
-        const roll = Math.random();
-        if (dist > 5 && roll < 0.45) { // capture cube volley
-          for (let i = 0; i < 4; i++) setTimeout(() => { if (this.alive && game.state === 'playing') { game.enemyShoot(this, 15, 11); } }, i * 130);
-          audio.shoot();
-        } else if (dist > 3) { // blink dash toward player
-          this.group.position.addScaledVector(dir, Math.min(dist - 2, 9));
-          game.effects.afterimage(this.group, 0xffffff); audio.dash();
-        } else { // heavy slash
-          this.armR.rotation.x = -2.4; setTimeout(() => { if (this.armR) this.armR.rotation.x = 0; }, 220);
-          player.takeDamage(this.dmg, p, game); game.effects.addShake(0.3);
+    if (dist < this.radius + 0.8 && dist > 0.01) { p.addScaledVector(dir, -(this.radius + 0.8 - dist)); }
+    // Engagement tokens: at most 1 soldier may close in & attack until the
+    // player has 2 kills, then 2. Others hold a ring at ~11m. Boss exempt.
+    let holdRing = false;
+    if (!this.isBoss && !grace) {
+      if (dist < 15) {
+        if (!game.attackers.has(this.id)) {
+          if (game.attackers.size >= (game.kills >= 2 ? 2 : 1)) holdRing = true;
+          else game.attackers.add(this.id);
         }
-      }
-      if (dist > 2.4) p.addScaledVector(dir, this.speed * phase * 0.55 * dt);
+      } else game.attackers.delete(this.id);
     }
-    if (this.type !== 'marmod') p.y = groundHeightAt(p.x, p.z, p.y + 1); // marmod controls its own y for the burrow cycle
+    if (!grace) {
+      if (holdRing) {
+        if (dist > 11.5) p.addScaledVector(dir, this.speed * 0.8 * dt);
+        else { p.x += -dir.z * dt * 1.1; p.z += dir.x * dt * 1.1; } // slow orbit while waiting
+      } else if (this.type === 'marmod') {
+        const cycle = (t * 0.35 + this.id * 0.23) % 1;
+        const buried = cycle < 0.42 && dist > 5;
+        this.group.position.y = buried ? -0.85 : 0;
+        const sp = buried ? this.speed * 1.55 : this.speed;
+        if (dist < 46 && dist > 1.5) p.addScaledVector(dir, sp * dt);
+        // attack: 0.5s wind-up (body rears up, visible) -> strike -> 2.4s cooldown
+        if (this.windup > 0) {
+          this.windup -= dt;
+          this.group.position.y = 0.35; // reared-up telegraph
+          if (this.windup <= 0) { this.group.position.y = 0; if (dist < 2.8) player.takeDamage(this.dmg, p, game); this.stateT = 2.4; }
+        } else if (!buried && dist < 2.4 && this.stateT <= 0) this.windup = 0.5;
+      } else if (this.type === 'bamster') {
+        for (let i = 0; i < this.legs.length; i++) this.legs[i].rotation.x = Math.sin(t * 5 + i * Math.PI) * (dist < 40 ? 0.4 : 0);
+        if (this.mode === 'windup') { // pawing the ground, head down: clear telegraph
+          this.group.position.x += (Math.random() - .5) * 0.05; this.group.position.z += (Math.random() - .5) * 0.05;
+          if (this.modeT <= 0) { this.mode = 'charge'; this.modeT = 0.6; this.chargeDir = dir.clone(); }
+        } else if (this.mode === 'charge') {
+          p.addScaledVector(this.chargeDir, 9.5 * dt);
+          if (dist < 3.4) { player.takeDamage(this.dmg, p, game); this.mode = 'cooldown'; this.modeT = 1.8; this.stateT = 2.6; }
+          else if (this.modeT <= 0) { this.mode = 'cooldown'; this.modeT = 1.4; }
+        } else if (this.mode === 'cooldown') {
+          if (dist > 4) p.addScaledVector(dir, this.speed * 0.35 * dt);
+          if (this.modeT <= 0) this.mode = 'approach';
+        } else { // approach
+          if (dist < 38 && dist > 3.4) p.addScaledVector(dir, this.speed * dt);
+          if (dist <= 3.6 && this.stateT <= 0) { player.takeDamage(this.dmg, p, game); this.stateT = 2.6; } // close strike
+          else if (dist < 20 && dist > 5.5 && this.stateT <= -1.2) { this.mode = 'windup'; this.modeT = 0.75; audio.alarm(); }
+        }
+      } else if (this.type === 'rabbit') {
+        const phase = this.hp < this.maxHp * 0.5 ? 1.35 : 1;
+        this.legL.rotation.x = Math.sin(t * 9) * 0.5; this.legR.rotation.x = Math.sin(t * 9 + Math.PI) * 0.5;
+        if (this.windup > 0) { // heavy slash telegraph: arm stays raised 0.45s
+          this.windup -= dt;
+          if (this.windup <= 0) { this.armR.rotation.x = 0; if (dist < 3.6) { player.takeDamage(this.dmg, p, game); game.effects.addShake(0.3); } }
+        } else if (this.stateT <= 0) {
+          this.stateT = 1.5 / phase;
+          const roll = Math.random();
+          if (dist > 6 && roll < 0.4) { // capture-cube volley: 3 shots, 6 dmg each
+            for (let i = 0; i < 3; i++) setTimeout(() => { if (this.alive && game.state === 'playing') game.enemyShoot(this, 16, 6); }, i * 150);
+            audio.shoot();
+          } else if (dist > 3.4) { // blink dash toward player
+            this.group.position.addScaledVector(dir, Math.min(dist - 2.2, 7));
+            game.effects.afterimage(this.group, 0xffffff); audio.dash();
+          } else { this.windup = 0.45; this.armR.rotation.x = -2.6; }
+        }
+        if (dist > 2.6) p.addScaledVector(dir, this.speed * phase * 0.55 * dt);
+      }
+    }
+    if (this.type !== 'marmod') p.y = groundHeightAt(p.x, p.z, p.y + 1);
+    else if (grace) this.group.position.y = 0;
     p.x = THREE.MathUtils.clamp(p.x, -100, 100); p.z = THREE.MathUtils.clamp(p.z, -100, 100);
   }
 }
 
 export function spawnWave(scene) {
+  // All spawns >= 37m from the player start (0, 14) — playtest defect was
+  // enemies reaching the player in ~4s. Nearest: (-34, 30) at 37.6m.
   const spots = [
-    ['marmod', 18, -12], ['marmod', -22, 20], ['marmod', 34, 26], ['marmod', -38, -30],
-    ['bamster', 44, -38], ['bamster', -48, 6], ['bamster', 12, 48],
-    ['ilgar', -16, -44], ['ilgar', 52, 12], ['ilgar', 24, -56],
-    ['marmod', 58, 44], ['marmod', -58, -52],
+    ['marmod', 30, -20], ['marmod', -34, 30], ['marmod', 40, 34], ['marmod', -44, -26],
+    ['bamster', 52, -34], ['bamster', -54, 10], ['bamster', 16, 56],
+    ['ilgar', -20, -52], ['ilgar', 58, 16], ['ilgar', 30, -62],
+    ['marmod', 62, 40], ['marmod', -60, -48],
   ];
   return spots.map(([t, x, z]) => new Enemy(scene, t, new THREE.Vector3(x, 0, z)));
 }
