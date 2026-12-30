@@ -5,7 +5,9 @@ import { audio } from './audio.js';
 import { groundHeightAt } from './world.js';
 
 let NEXT_ID = 1;
-const M = c => new THREE.MeshLambertMaterial({ color: c });
+const _grad = (() => { const t = new THREE.DataTexture(new Uint8Array([100, 165, 225, 255]), 4, 1, THREE.RedFormat); t.minFilter = t.magFilter = THREE.NearestFilter; t.needsUpdate = true; return t; })();
+const M = c => new THREE.MeshToonMaterial({ color: c, gradientMap: _grad });
+function ol(mesh, sc = 1.05) { const o = new THREE.Mesh(mesh.geometry, new THREE.MeshBasicMaterial({ color: 0x0a1018, side: THREE.BackSide })); o.scale.setScalar(sc); mesh.add(o); return mesh; }
 function bx(w, h, d, c, x, y, z, parent) { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), M(c)); m.position.set(x, y, z); m.castShadow = true; parent.add(m); return m; }
 function sph(r, c, x, y, z, parent, w = 10, h = 8) { const m = new THREE.Mesh(new THREE.SphereGeometry(r, w, h), M(c)); m.position.set(x, y, z); m.castShadow = true; parent.add(m); return m; }
 
@@ -29,13 +31,17 @@ export class Enemy {
     const g = this.group, dark = 0x2c313a, shell = 0x49505c, eye = new THREE.MeshBasicMaterial({ color: 0xffcf3f });
     const eyeAt = (x, y, z, s = 0.09) => { const e = new THREE.Mesh(new THREE.SphereGeometry(s, 8, 8), eye); e.position.set(x, y, z); g.add(e); };
     if (this.type === 'marmod') { // mole: low armored dome, drill claws, single eye band
-      const body = sph(0.85, shell, 0, 0.62, 0, g); body.scale.set(1.15, 0.78, 1.3);
+      const body = ol(sph(0.85, shell, 0, 0.62, 0, g)); body.scale.set(1.15, 0.78, 1.3);
+      for (let i = 0; i < 4; i++) { const sp = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.5, 6), M(0xd8dde2)); sp.position.set((i % 2 ? 0.35 : -0.35), 1.05, -0.5 + (i >> 1) * 0.55); sp.rotation.x = -0.5; sp.castShadow = true; g.add(sp); } // back spikes
+      bx(0.9, 0.1, 0.9, 0xffcf3f, 0, 1.02, -0.1, g); // glowing back plate
       bx(1.1, 0.22, 0.5, dark, 0, 0.95, 0.35, g);
       for (const s of [-1, 1]) { const claw = bx(0.16, 0.7, 0.3, 0xd8dde2, s * 0.78, 0.42, 0.55, g); claw.rotation.x = 0.7; claw.rotation.z = s * 0.4; const leg = bx(0.22, 0.5, 0.22, dark, s * 0.5, 0.25, -0.5, g); void leg; }
       eyeAt(0, 0.78, 0.98, 0.13);
       this.animParts = { body };
     } else if (this.type === 'bamster') { // huge quadruped with horn + back plates
-      const body = bx(2.6, 1.7, 3.6, shell, 0, 1.7, 0, g); body.rotation.x = 0.04;
+      const body = ol(bx(2.6, 1.7, 3.6, shell, 0, 1.7, 0, g)); body.rotation.x = 0.04;
+      for (const sd of [-1, 1]) { bx(0.18, 1.2, 2.6, 0x39424e, sd * 1.38, 1.7, 0, g); const tusk = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.8, 6), M(0xd8dde2)); tusk.position.set(sd * 0.85, 1.1, 2.9); tusk.rotation.x = 1.9; g.add(tusk); } // side plates + tusks
+      const tail = bx(0.3, 0.3, 1.4, dark, 0, 2, -2.4, g); tail.rotation.x = 0.5;
       for (let i = 0; i < 3; i++) bx(2.2 - i * 0.3, 0.35, 0.8, dark, 0, 2.7, -1 + i, g);
       const head = bx(1.5, 1.1, 1.4, dark, 0, 1.5, 2.2, g); void head;
       const horn = new THREE.Mesh(new THREE.ConeGeometry(0.32, 1.6, 8), M(0xd8dde2)); horn.position.set(0, 2.3, 2.9); horn.rotation.x = 1.1; horn.castShadow = true; g.add(horn);
@@ -44,14 +50,16 @@ export class Enemy {
       eyeAt(-0.4, 1.7, 2.95, 0.11); eyeAt(0.4, 1.7, 2.95, 0.11);
       this.animParts = { body };
     } else if (this.type === 'ilgar') { // flying manta: wide wing, hanging core
-      const wing = bx(5.6, 0.22, 2.4, shell, 0, 0, 0, g); wing.rotation.y = 0;
+      const wing = ol(bx(5.6, 0.22, 2.4, shell, 0, 0, 0, g)); wing.rotation.y = 0;
+      bx(4.6, 0.1, 0.5, 0xffcf3f, 0, 0.14, 0.8, g); // glowing wing stripe
       const tipL = bx(1.6, 0.18, 1.1, dark, -3.2, 0, -0.5, g); tipL.rotation.z = 0.25; const tipR = bx(1.6, 0.18, 1.1, dark, 3.2, 0, -0.5, g); tipR.rotation.z = -0.25;
       sph(0.62, dark, 0, -0.45, 0, g);
       eyeAt(0, -0.4, 0.55, 0.16);
       this.animParts = { wing };
     } else { // rabbit: tall white humanoid, long ears, core in chest
       const white = 0xe9edf2;
-      const torso = bx(0.95, 1.25, 0.55, white, 0, 1.75, 0, g);
+      const torso = ol(bx(0.95, 1.25, 0.55, white, 0, 1.75, 0, g));
+      for (const sd of [-1, 1]) { bx(0.34, 0.2, 0.4, 0xb9c2cc, sd * 0.62, 2.32, 0, g); bx(0.17, 0.22, 0.12, 0xff5544, sd * 0.2, 4.18, 0, g); } // shoulder pads + red ear tips
       sph(0.42, white, 0, 2.75, 0, g, 12, 10);
       for (const s of [-1, 1]) { const ear = bx(0.16, 1.15, 0.1, white, s * 0.2, 3.55, 0, g); ear.rotation.z = s * -0.14; }
       this.armL = bx(0.24, 1.25, 0.24, white, -0.68, 1.8, 0, g); this.armR = bx(0.24, 1.25, 0.24, white, 0.68, 1.8, 0, g);
