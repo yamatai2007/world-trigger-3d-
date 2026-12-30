@@ -19,7 +19,8 @@ export class UI {
     this.msgTimer = null;
   }
   buildSlots() {
-    this.slots.innerHTML = TRIGGERS.map((t, i) => `<div class="slot" data-i="${i}"><span class="key">${t.key} / タップ</span>${t.name}<span class="cost">消費 ${t.cost}</span></div>`).join('');
+    // Single-line slots (playtest: name+cost wrapped to 2 lines of tiny text)
+    this.slots.innerHTML = TRIGGERS.map((t, i) => `<div class="slot" data-i="${i}"><b>${t.name}</b><span class="cost">${t.cost}</span></div>`).join('');
     this.slots.querySelectorAll('.slot').forEach(s => s.addEventListener('pointerdown', e => { e.preventDefault(); window.__game?.triggers.switchTo(+s.dataset.i); }));
   }
   buildSkillIcons() {
@@ -34,17 +35,37 @@ export class UI {
   showHud() { this.hud.classList.remove('hidden'); }
   setHint(text) { if (!this.hintEl) return; if (!text) { this.hintEl.classList.add('hidden'); return; } this.hintEl.textContent = text; this.hintEl.classList.remove('hidden'); }
   updateNav(game) {
+    // Edge-of-screen navigation marker (playtest defect: the old version was
+    // a small pill at top-center and was effectively invisible in play).
+    // Now: the target is projected to screen space; if it is on screen the
+    // marker floats above it pointing down, otherwise a LARGE arrow is
+    // clamped to the screen edge pointing at it, always with a distance pill.
     if (!this.nav) return;
     let target = null, label = '';
     if (game.phase === 'boss' && game.boss?.alive) { target = game.boss.pos; label = 'ラービット'; }
     else { let bd = 1e9; for (const e of game.enemies) { if (!e.alive) continue; const d = e.pos.distanceTo(game.player.pos); if (d < bd) { bd = d; target = e.pos; } } label = '次の敵'; }
-    if (!target) { this.nav.classList.add('hidden'); return; }
+    if (!target || !game.camera) { this.nav.classList.add('hidden'); return; }
     this.nav.classList.remove('hidden');
-    const dx = target.x - game.player.pos.x, dz = target.z - game.player.pos.z;
-    const dist = Math.hypot(dx, dz);
-    const rel = Math.atan2(dx, dz) - (game.camYaw || 0);
-    this.navArrow.style.transform = `rotate(${rel}rad)`;
-    this.navText.textContent = dist < 7 ? `${label} が近い！` : `${label}まで ${Math.round(dist)}m`;
+    const dist = Math.hypot(target.x - game.player.pos.x, target.z - game.player.pos.z);
+    const v = target.clone(); v.y += 3.0; v.project(game.camera);
+    const W = innerWidth, H = innerHeight;
+    let sx = (v.x * 0.5 + 0.5) * W, sy = (-v.y * 0.5 + 0.5) * H;
+    const behind = v.z > 1;
+    let mx, my, dx, dy;
+    if (!behind && sx > 80 && sx < W - 80 && sy > 130 && sy < H - 150) {
+      mx = sx; my = sy - 58; dx = 0; dy = 1; // on screen: hover above the enemy, point down at it
+    } else {
+      dx = sx - W / 2; dy = sy - H / 2;
+      if (behind) { dx = -dx; dy = -dy; }
+      const m = Math.hypot(dx, dy) || 1; dx /= m; dy /= m;
+      const rx = W / 2 - 86, ry = H / 2 - 118; // edge inset; top inset keeps clear of boss bar / timer
+      const s = Math.min(rx / Math.max(Math.abs(dx), 1e-4), ry / Math.max(Math.abs(dy), 1e-4));
+      mx = W / 2 + dx * s; my = Math.max(124, H / 2 + dy * s);
+      if (my > H - 150) my = H - 150;
+    }
+    this.nav.style.left = mx + 'px'; this.nav.style.top = my + 'px';
+    this.navArrow.style.transform = `rotate(${Math.atan2(dy, dx) + Math.PI / 2}rad)`;
+    this.navText.textContent = dist < 7 ? `${label} が近い！` : `${label} ${Math.round(dist)}m`;
   }
   centerMsg(text, ms = 1400) {
     this.center.textContent = text; this.center.classList.remove('hidden');
@@ -59,13 +80,16 @@ export class UI {
     this.burstFill.style.width = p.burst + '%'; this.burstText.textContent = Math.floor(p.burst) + '%';
     this.skBurst?.classList.toggle('ready', p.burst >= 100);
     document.getElementById('btn-burst')?.classList.toggle('ready', p.burst >= 100);
+    document.getElementById('btn-shield')?.classList.toggle('on', !!p.shielding);
     this.vignette.classList.toggle('lowhp', p.hp < 30 && game.state === 'playing');
     this.comboEl.classList.toggle('hidden', p.combo < 2); this.comboCount.textContent = p.combo;
     this.score.textContent = game.score;
     const s = Math.floor(game.elapsed); this.timer.textContent = `${String(s / 60 | 0).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
     this.slots.querySelectorAll('.slot').forEach((s, i) => s.classList.toggle('active', i === game.triggers.current));
     this.updateSkillIcons(game.triggers);
-    this.objective.innerHTML = game.phase === 'boss'
+    this.objective.innerHTML = game.graceT > 0
+      ? `⚠ 敵が接近中… あと <b>${Math.ceil(game.graceT)}</b> 秒は安全`
+      : game.phase === 'boss'
       ? '⚠ 警戒区域：ラービットを撃破せよ'
       : `ミッション：トリオン兵を撃破 <b>${game.kills} / ${game.targetKills}</b>${game.kills >= game.targetKills ? '<br>→ 北東の警戒区域へ進め' : ''}`;
     this.updateNav(game);
