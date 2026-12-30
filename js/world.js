@@ -15,7 +15,16 @@ export function collidesAt(x, z, y) {
   return false;
 }
 
-function toon(color, opts = {}) { return new THREE.MeshLambertMaterial({ color, ...opts }); }
+const _grad = (() => { const t = new THREE.DataTexture(new Uint8Array([100, 165, 225, 255]), 4, 1, THREE.RedFormat); t.minFilter = t.magFilter = THREE.NearestFilter; t.needsUpdate = true; return t; })();
+function toon(color, opts = {}) { return new THREE.MeshToonMaterial({ color, gradientMap: _grad, ...opts }); }
+function noiseTexture(base, flecks, n = 2600, size = 256) {
+  const cv = document.createElement('canvas'); cv.width = cv.height = size;
+  const c = cv.getContext('2d'); c.fillStyle = base; c.fillRect(0, 0, size, size);
+  for (let i = 0; i < n; i++) { c.fillStyle = flecks[(Math.random() * flecks.length) | 0]; c.globalAlpha = 0.12 + Math.random() * 0.3; const w = 1 + Math.random() * 5; c.fillRect(Math.random() * size, Math.random() * size, w, w * (0.4 + Math.random())); }
+  c.globalAlpha = 0.16; c.strokeStyle = flecks[0];
+  for (let i = 0; i < 7; i++) { c.beginPath(); let x = Math.random() * size, y = Math.random() * size; c.moveTo(x, y); for (let j = 0; j < 4; j++) { x += (Math.random() - .5) * 60; y += (Math.random() - .5) * 60; c.lineTo(x, y); } c.stroke(); }
+  const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; return t;
+}
 function box(w, h, d, color, x, y, z, parent, shadow = true) {
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), toon(color));
   m.position.set(x, y, z); if (shadow) { m.castShadow = true; m.receiveShadow = true; }
@@ -25,8 +34,17 @@ function box(w, h, d, color, x, y, z, parent, shadow = true) {
 export function buildWorld(scene, quality) {
   const world = new THREE.Group(); scene.add(world);
   // Sky / fog / time-of-day lighting (late afternoon)
-  scene.background = new THREE.Color(0x87b8dd);
+  scene.background = new THREE.Color(0x87b8dd); // dome covers it; kept as fallback
   scene.fog = new THREE.Fog(0x9dbfd8, 55, quality === 'high' ? 210 : 150);
+  { // gradient sky dome (warm horizon -> blue zenith)
+    const cv = document.createElement('canvas'); cv.width = 4; cv.height = 256;
+    const c = cv.getContext('2d'); const gr = c.createLinearGradient(0, 0, 0, 256);
+    gr.addColorStop(0, '#3d6ea8'); gr.addColorStop(0.45, '#87b8dd'); gr.addColorStop(0.72, '#cfe3ee'); gr.addColorStop(0.88, '#ffd9a3'); gr.addColorStop(1, '#ffb37a');
+    c.fillStyle = gr; c.fillRect(0, 0, 4, 256);
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(430, 20, 12), new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, fog: false }));
+    world.add(dome);
+  }
   const sun = new THREE.DirectionalLight(0xffe3b3, 1.55);
   sun.position.set(60, 90, 35);
   if (quality === 'high') { sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.camera.left = -110; sun.shadow.camera.right = 110; sun.shadow.camera.top = 110; sun.shadow.camera.bottom = -110; sun.shadow.camera.far = 260; sun.shadow.bias = -0.0006; }
@@ -38,9 +56,11 @@ export function buildWorld(scene, quality) {
   for (let i = 0; i < 14; i++) { const c = new THREE.Mesh(new THREE.SphereGeometry(6 + Math.random() * 8, 8, 6), cloudMat); c.scale.y = 0.32; c.position.set((Math.random() - .5) * 380, 62 + Math.random() * 26, (Math.random() - .5) * 380); world.add(c); }
 
   // Ground: asphalt-ish with slightly reflective sheen plane + grass margins
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(420, 420), new THREE.MeshStandardMaterial({ color: 0x596068, roughness: 0.55, metalness: 0.25 }));
+  const asphaltTex = noiseTexture('#596068', ['#454b52', '#6d757e', '#3c4148', '#7b838c']); asphaltTex.repeat.set(26, 26);
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(420, 420), new THREE.MeshStandardMaterial({ color: 0xbfc5cc, map: asphaltTex, roughness: 0.55, metalness: 0.25 }));
   ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; world.add(ground);
-  const grass = new THREE.Mesh(new THREE.PlaneGeometry(420, 420), toon(0x4d7a44));
+  const grassTex = noiseTexture('#4d7a44', ['#3e6536', '#5d8c50', '#699c58']); grassTex.repeat.set(30, 30);
+  const grass = new THREE.Mesh(new THREE.PlaneGeometry(420, 420), new THREE.MeshToonMaterial({ color: 0xd8e6d0, map: grassTex, gradientMap: _grad }));
   grass.rotation.x = -Math.PI / 2; grass.position.y = -0.03; world.add(grass);
   // Streets grid (dark strips + center lines)
   const roadMat = toon(0x33373d), lineMat = new THREE.MeshBasicMaterial({ color: 0xd8d8c8 });
