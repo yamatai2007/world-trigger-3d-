@@ -1,7 +1,7 @@
 // main.js — game glue: renderer/camera, input (PC + touch, any orientation),
 // mission phases, hostile projectiles, bail out, hitstop/slow-mo timescale.
 import * as THREE from 'three';
-import { buildWorld, BOSS_POS, groundHeightAt, collidesAt } from './world.js';
+import { buildWorld, BOSS_POS, groundHeightAt, collidesAt, camBlockedAt } from './world.js';
 import { Player } from './player.js';
 import { TriggerSystem } from './triggers.js';
 import { spawnWave, spawnBoss } from './enemies.js';
@@ -19,6 +19,7 @@ const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 600);
 const game = {
   state: 'title', phase: 'soldiers', camYaw: Math.PI, score: 0, kills: 0, targetKills: 12,
   elapsed: 0, damageTaken: 0, enemies: [], boss: null, hostile: [],
+  graceT: 0, attackers: new Set(), // grace period timer + engagement-token holders
   camera, scene,
   onPlayerHitEnemy(e, dmg) { this.score += Math.round(dmg); this.player.registerHit(dmg); },
   onEnemyKilled(e) {
@@ -40,18 +41,21 @@ const game = {
   bailOut(manual = true) {
     if (this.state !== 'playing') return;
     this.state = 'ended'; audio.bailout();
+    document.getElementById('touch-controls').classList.add('hidden');
     const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 30, 14, 1, true), new THREE.MeshBasicMaterial({ color: 0x9fe8ff, transparent: true, opacity: 0.55, side: THREE.DoubleSide }));
     pillar.position.copy(this.player.pos).y += 15; scene.add(pillar);
     this.effects.ring(this.player.pos, 0x9fe8ff, 3);
     setTimeout(() => this.ui.showEnd(false, this), 700);
   },
-  finish(clear) { if (this.state !== 'playing') return; this.state = 'ended'; this.ui.showEnd(clear, this); },
+  finish(clear) { if (this.state !== 'playing') return; this.state = 'ended'; document.getElementById('touch-controls').classList.add('hidden'); this.ui.showEnd(clear, this); },
 };
 window.__game = game;
 
 let world, effects, ui;
 function initWorld() {
   const q = quality();
+  renderer.toneMapping = THREE.ACESFilmicToneMapping; // richer late-afternoon color
+  renderer.toneMappingExposure = 1.12;
   renderer.setPixelRatio(q === 'high' ? Math.min(devicePixelRatio, 2) : 1);
   renderer.shadowMap.enabled = q === 'high';
   world = buildWorld(scene, q);
@@ -83,9 +87,11 @@ addEventListener('keydown', e => {
 });
 addEventListener('keyup', e => { keys[e.code] = false; if (e.code === 'KeyJ') attackHeld = false; if (e.code === 'KeyF') shieldHeld = false; });
 function currentMoveDir() {
+  // Same camera-relative convention as Player.update: x = strafe-right, z = forward.
   const v = new THREE.Vector3(input.x, 0, input.z);
-  if (v.lengthSq() < 0.01) v.set(Math.sin(game.player.yaw), 0, Math.cos(game.player.yaw));
-  return v.normalize();
+  if (v.lengthSq() < 0.01) return new THREE.Vector3(Math.sin(game.player.yaw), 0, Math.cos(game.player.yaw));
+  const s = Math.sin(camYaw), c = Math.cos(camYaw);
+  return new THREE.Vector3(s * v.z - c * v.x, 0, c * v.z + s * v.x).normalize();
 }
 function pollKeys() {
   joy.x += (joy.tx - joy.x) * 0.35; joy.z += (joy.tz - joy.z) * 0.35; // smooth acceleration
@@ -103,7 +109,7 @@ canvas.addEventListener('pointermove', e => {
   if (!dragging || e.pointerType !== 'mouse') return;
   const dx = e.clientX - lastPX, dy = e.clientY - lastPY; lastPX = e.clientX; lastPY = e.clientY;
   if (Math.abs(dx) + Math.abs(dy) > 2) lastDragT = perfNow();
-  camYaw -= dx * 0.0052; camPitch = THREE.MathUtils.clamp(camPitch + dy * 0.004, -0.12, 1.05);
+  camYaw -= dx * 0.0052; camPitch = THREE.MathUtils.clamp(camPitch + dy * 0.004, 0.02, 0.85);
 });
 // touch camera drag: right half of the screen, handled in the joy-zone pointer logic below
 addEventListener('pointerup', e => { if (e.pointerType !== 'mouse') return; dragging = false; if (!keys.KeyJ) attackHeld = false; });
@@ -144,7 +150,7 @@ canvas.addEventListener('pointerdown', e => {
 canvas.addEventListener('pointermove', e => {
   if (e.pointerId !== camTouchId) return;
   const dx = e.clientX - camLX, dy = e.clientY - camLY; camLX = e.clientX; camLY = e.clientY;
-  lastDragT = perfNow(); camYaw -= dx * 0.006; camPitch = THREE.MathUtils.clamp(camPitch + dy * 0.004, -0.12, 1.05);
+  lastDragT = perfNow(); camYaw -= dx * 0.006; camPitch = THREE.MathUtils.clamp(camPitch + dy * 0.004, 0.02, 0.85);
 });
 const camTouchEnd = e => { if (e.pointerId === camTouchId) camTouchId = null; };
 canvas.addEventListener('pointerup', camTouchEnd); canvas.addEventListener('pointercancel', camTouchEnd);
@@ -163,15 +169,41 @@ bindHold('btn-shield', () => shieldHeld = true, () => shieldHeld = false);
 bindHold('btn-bail', () => game.state === 'playing' && game.bailOut(true));
 bindHold('btn-skill', () => game.state === 'playing' && game.triggers.skill(game.enemies));
 bindHold('btn-burst', () => game.state === 'playing' && game.triggers.burst(game.enemies));
-if (matchMedia('(pointer: coarse)').matches) document.getElementById('touch-controls').classList.remove('hidden');
+// Touch controls stay hidden until the mission starts, so the joystick zone
+// can never sit over the title/end overlays and eat the first tap.
 
 // ---------- flow ----------
-document.getElementById('start-btn').addEventListener('click', () => {
+// Start button (playtest defect: first tap sometimes didn't register).
+// Both pointerup and click are wired to one idempotent starter, and the
+// touch-controls overlay is hidden while the title is up, so nothing can
+// intercept part of the button.
+let started = false;
+function startGame() {
+  if (started) return; started = true;
   audio.init();
   document.getElementById('title-screen').classList.add('hidden');
   startMission();
+}
+const startBtn = document.getElementById('start-btn');
+startBtn.addEventListener('pointerup', e => { e.preventDefault(); startGame(); });
+startBtn.addEventListener('click', startGame);
+// Direct retry (playtest defect: "もう一度出撃" only reloaded to the title).
+// Resets the whole mission state in place and starts immediately.
+document.getElementById('retry-btn').addEventListener('click', () => {
+  for (const e of game.enemies) scene.remove(e.group);
+  game.enemies = []; game.boss = null;
+  for (const h of game.hostile) scene.remove(h.mesh);
+  game.hostile = [];
+  game.triggers.clearField();
+  game.score = 0; game.kills = 0; game.elapsed = 0; game.damageTaken = 0; game.phase = 'soldiers';
+  game.attackers = new Set();
+  game.player.reset(new THREE.Vector3(0, 0, 14));
+  prevHp = 100; camYaw = Math.PI; camPitch = 0.32; camPos.set(0, 4, 24);
+  hint.step = 0; hint.t = 0; hint.done = false;
+  ui.hideBossBar();
+  document.getElementById('end-screen').classList.add('hidden');
+  startMission();
 });
-document.getElementById('retry-btn').addEventListener('click', () => location.reload());
 const pauseBtn = document.getElementById('pause-btn');
 function togglePause() {
   if (game.state === 'playing') { game.state = 'paused'; pauseBtn.textContent = '▶'; ui.centerMsg('一時停止中', 60000); }
@@ -183,6 +215,9 @@ const hint = { step: 0, t: 0, done: false };
 function startMission() {
   game.state = 'playing'; game.enemies = spawnWave(scene);
   game.targetKills = game.enemies.length;
+  game.graceT = 3; // 3 seconds: enemies approach but cannot damage the player
+  game.attackers = new Set();
+  if (matchMedia('(pointer: coarse)').matches) document.getElementById('touch-controls').classList.remove('hidden');
   ui.showHud(); ui.centerMsg('トリガーオン！', 1500);
   ui.setHint('① 左側を触って移動しよう');
 }
@@ -205,6 +240,7 @@ function animate() {
   if (world?.userData.update) world.userData.update(t);
   if (game.state === 'playing' && dt > 0) {
     game.elapsed += dt;
+    if (game.graceT > 0) game.graceT -= dt;
     pollKeys();
     if (attackHeld) game.triggers.attack(game.enemies);
     game.triggers.setShield(shieldHeld);
@@ -243,34 +279,45 @@ function animate() {
     }
   }
   effects.update(rawDt);
-  // camera: auto-follow behind the player while moving (manual drag wins for 2.5s),
-  // smoothed position, shortened/raised when a building would block the view
+  // Camera (playtest defects: player left the frame after drags; view got
+  // covered by black building polygons after jump/dash/skill).
+  // - Auto-recenter: 1.2s after the last manual drag, yaw lerps back behind
+  //   the player whenever they move or attack, so the player stays framed.
+  // - The desired distance is shortened when its endpoint is inside a
+  //   building, and after smoothing the position is resolved AGAIN: while
+  //   the camera point is inside geometry it is pulled toward the player
+  //   anchor — the camera can never sit inside a building rendering black.
   if (game.player) {
     const p = game.player.pos, pl = game.player;
-    const moving = Math.hypot(pl.vel.x, pl.vel.z) > 2.2 && perfNow() - lastDragT > 2.5;
-    if (moving && game.state === 'playing') {
+    const active = game.state === 'playing' && (Math.hypot(pl.vel.x, pl.vel.z) > 2.2 || attackHeld);
+    if (active && perfNow() - lastDragT > 1.2) {
       let dy = pl.yaw - camYaw; while (dy > Math.PI) dy -= Math.PI * 2; while (dy < -Math.PI) dy += Math.PI * 2;
-      camYaw += dy * Math.min(1, rawDt * 1.6);
-      camPitch += (0.30 - camPitch) * Math.min(1, rawDt * 0.8);
+      camYaw += dy * Math.min(1, rawDt * 2.1);
+      camPitch += (0.30 - camPitch) * Math.min(1, rawDt * 1.1);
     }
     game.camYaw = camYaw;
-    let dist = 7.2;
     let cx = 0, cz = 0, cy = 0;
-    for (const d of [7.2, 5.6, 4.2, 3.0]) {
-      dist = d;
-      cx = p.x - Math.sin(camYaw) * Math.cos(camPitch) * dist;
-      cz = p.z - Math.cos(camYaw) * Math.cos(camPitch) * dist;
+    for (const d of [7.2, 5.6, 4.2, 3.0, 2.2]) {
+      cx = p.x - Math.sin(camYaw) * Math.cos(camPitch) * d;
+      cz = p.z - Math.cos(camYaw) * Math.cos(camPitch) * d;
       cy = p.y + 2.6 + Math.sin(camPitch) * 4.5;
-      const floorY = groundHeightAt(cx, cz, cy + 30) + 1.0;
-      if (!collidesAt(cx, cz, cy - 0.4) && cy >= floorY) break;
-      if (d === 3.0) cy = Math.max(cy, floorY);
+      if (!camBlockedAt(cx, cz, cy)) break;
     }
     const targetFov = game.player.dashTime > 0 ? 74 : 62;
     camera.fov += (targetFov - camera.fov) * Math.min(1, rawDt * 9); camera.updateProjectionMatrix();
     const shake = effects.shake;
-    camPos.x += (cx - camPos.x) * Math.min(1, rawDt * 10);
-    camPos.y += (cy - camPos.y) * Math.min(1, rawDt * 10);
-    camPos.z += (cz - camPos.z) * Math.min(1, rawDt * 10);
+    const snap = dragging || camTouchId !== null ? 16 : 10; // track faster while the user is dragging
+    camPos.x += (cx - camPos.x) * Math.min(1, rawDt * snap);
+    camPos.y += (cy - camPos.y) * Math.min(1, rawDt * snap);
+    camPos.z += (cz - camPos.z) * Math.min(1, rawDt * snap);
+    // resolve: never render from inside a building / under the ground
+    const anchor = new THREE.Vector3(p.x, p.y + 2.3, p.z);
+    let guard = 0;
+    while (guard++ < 10 && camBlockedAt(camPos.x, camPos.z, camPos.y)) camPos.lerp(anchor, 0.4);
+    if (camBlockedAt(camPos.x, camPos.z, camPos.y)) camPos.copy(anchor);
+    const minY = groundHeightAt(camPos.x, camPos.z, camPos.y + 60) + 0.55;
+    if (camPos.y < minY && !camBlockedAt(camPos.x, camPos.z, minY)) camPos.y = minY;
+    if (camPos.y < 0.55) camPos.y = 0.55;
     camera.position.set(camPos.x + (Math.random() - .5) * shake * 0.5, camPos.y + (Math.random() - .5) * shake * 0.5, camPos.z);
     camera.lookAt(p.x, p.y + 1.6, p.z);
   }
