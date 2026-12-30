@@ -1,15 +1,15 @@
 // main.js — game glue: renderer/camera, input (PC + touch, any orientation),
 // mission phases, hostile projectiles, bail out, hitstop/slow-mo timescale.
 import * as THREE from 'three';
-import { buildWorld, BOSS_POS, groundHeightAt, collidesAt, camBlockedAt } from './world.js?v=15';
-import { Player } from './player.js?v=15';
-import { TriggerSystem, firstWallHit } from './triggers.js?v=15';
-import { spawnWave, spawnBoss, setHitboxDebug, PLAYER_HURT_R, PLAYER_HURT_H } from './enemies.js?v=15';
-import { Effects } from './effects.js?v=15';
-import { UI } from './ui.js?v=15';
-import { audio } from './audio.js?v=15';
-import { loadSave, persistSave, applyMissionResult, stageDef, isStageUnlocked, rankFor, nextRank, isUnlocked, applyPreset, sanitizeLoadout, MAIN_TRIGGERS, SUB_TRIGGERS } from './save.js?v=15';
-import { loadModels, getModelStatus } from './models.js?v=15';
+import { buildWorld, BOSS_POS, groundHeightAt, collidesAt, camBlockedAt } from './world.js?v=16';
+import { Player } from './player.js?v=16';
+import { TriggerSystem, firstWallHit } from './triggers.js?v=16';
+import { spawnWave, spawnBoss, setHitboxDebug, PLAYER_HURT_R, PLAYER_HURT_H } from './enemies.js?v=16';
+import { Effects } from './effects.js?v=16';
+import { UI } from './ui.js?v=16';
+import { audio } from './audio.js?v=16';
+import { loadSave, persistSave, applyMissionResult, stageDef, isStageUnlocked, rankFor, nextRank, isUnlocked, applyPreset, sanitizeLoadout, MAIN_TRIGGERS, SUB_TRIGGERS } from './save.js?v=16';
+import { loadModels, getModelStatus } from './models.js?v=16';
 
 const canvas = document.getElementById('game-canvas');
 // Round-13 quality setting: 自動 / 高 / 低， persisted in localStorage

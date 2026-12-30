@@ -2,10 +2,10 @@
 // parts are pivot groups animated in code: idle / run / dash lean / jump / attack poses.
 // Toon Lambert materials + BackSide outline shells on main parts.
 import * as THREE from 'three';
-import { groundHeightAt, collidesAt, WORLD_SIZE } from './world.js?v=15';
-import { audio } from './audio.js?v=15';
-import { getModel } from './models.js?v=15';
-import { makeBlobShadow } from './effects.js?v=15';
+import { groundHeightAt, collidesAt, WORLD_SIZE } from './world.js?v=16';
+import { audio } from './audio.js?v=16';
+import { getModel } from './models.js?v=16';
+import { makeBlobShadow } from './effects.js?v=16';
 
 // Player hurtbox (round-9): ONE consistent cylinder used by every
 // enemy-side damage test (enemy melee strikes, Ilgar bombs, hostile
@@ -197,6 +197,8 @@ export class Player {
     this.cloaked = false; // Bagworm cloak visual state (round-10)
     this.squashT = 0;    // landing squash timer (round-9 anim)
     this.attackT = 1e9; this.attackDur = 0.34; // attack anticipation/follow-through clock (round-9 anim)
+    this.swingAmp = 0;   // smoothed run-swing amplitude (round-16 anim)
+    this.chargePose = false; // triggers.update sets this while a shooter cube charges (round-16)
     this.reset(new THREE.Vector3(0, 0, 14));
     this.maxHp = 100; this.maxTrion = 100;
     this.hp = this.maxHp; this.trion = this.maxTrion;
@@ -246,7 +248,7 @@ export class Player {
     this.climbing = false;
     if (this.cloaked) this.setCloak(false);
     this.jumps = 0; this.dashCd = 0; this.dashTime = 0; this.grassCd = 0; this.runPhase = 0; this.iframes = 0; this.hurtCd = 0; this.shielding = false;
-    this.squashT = 0; this.attackT = 1e9; this.group.scale.set(1, 1, 1);
+    this.squashT = 0; this.attackT = 1e9; this.swingAmp = 0; this._atkPose = null; this.chargePose = false; this.group.scale.set(1, 1, 1);
     if (this.grassPads) { for (const gp of this.grassPads) if (gp.m.parent) gp.m.parent.remove(gp.m); this.grassPads = []; }
     if (this.hp !== undefined) { this.hp = this.maxHp; this.trion = this.maxTrion; this.combo = 0; }
   }
@@ -413,34 +415,54 @@ export class Player {
     const m = this.model, t = performance.now() / 1000;
     const hSpeed = Math.hypot(this.vel.x, this.vel.z);
     this.runPhase += dt * (4 + hSpeed * 1.35);
-    const swing = Math.min(1, hSpeed / 8) * 0.85;
+    // Round-16 anim: the stride amplitude is a SMOOTHED state, eased
+    // toward its speed-driven target — legs and arms glide in and out
+    // of the run cycle instead of snapping between run and standstill.
+    const swingTarget = Math.min(1, hSpeed / 8) * 0.85;
+    this.swingAmp += (swingTarget - this.swingAmp) * Math.min(1, dt * 9);
+    const swing = this.swingAmp;
     const ph = this.runPhase;
-    m.legL.rotation.x = moving || hSpeed > 0.6 ? Math.sin(ph) * swing : 0;
-    m.legR.rotation.x = moving || hSpeed > 0.6 ? Math.sin(ph + Math.PI) * swing : 0;
-    // Attack pose (round-9 anim): anticipation -> strike -> follow-through,
-    // driven by attackT/attackDur (set by triggers.attack/fireShot). The first
-    // ~18% (~60ms) winds the arm BACK, then an ease-out swing drives it
-    // through, and the torso twist overshoots into the follow-through.
+    m.legL.rotation.x = Math.sin(ph) * swing;
+    m.legR.rotation.x = Math.sin(ph + Math.PI) * swing;
+    // Attack pose (round-9 anim, round-16 timing): anticipation ->
+    // strike -> follow-through, driven by attackT/attackDur (set by
+    // triggers.attack/fireShot). The wind-up is a fixed ~80ms of
+    // smoothstep anticipation (the arm cocks BACK), then an ease-out
+    // cubic drives the strike through; when the pose clock ends, the
+    // strike's end pose DECAYS exponentially into the locomotion pose
+    // (~0.16s) instead of snapping back. Purely visual — melee hit
+    // registration lives in triggers.attack and is unchanged.
+    const wu = Math.min(0.36, 0.08 / this.attackDur); // wind-up fraction (~80ms)
     if (this.attackT < this.attackDur) {
       this.attackT += dt;
       const u = Math.min(1, this.attackT / this.attackDur), side = this.attackSide;
       let armX, armZ, twist, strikeK;
-      if (u < 0.18) { const w = u / 0.18, e = w * w; armX = 0.85 * e * side; armZ = 0.55 * e * side; twist = -0.3 * e * side; strikeK = 0; }
-      else { const s = (u - 0.18) / 0.82, e = 1 - Math.pow(1 - s, 3); armX = (0.85 - 3.1 * e) * side; armZ = (0.55 - 1.35 * e) * side; twist = (-0.3 + 0.95 * e) * side; strikeK = e; }
+      if (u < wu) { const w = u / wu, e = w * w * (3 - 2 * w); armX = 0.85 * e * side; armZ = 0.55 * e * side; twist = -0.3 * e * side; strikeK = 0; }
+      else { const s = (u - wu) / (1 - wu), e = 1 - Math.pow(1 - s, 3); armX = (0.85 - 3.1 * e) * side; armZ = (0.55 - 1.35 * e) * side; twist = (-0.3 + 0.95 * e) * side; strikeK = e; }
       m.armR.rotation.x = armX; m.armR.rotation.z = armZ;
       m.armL.rotation.x = -0.9 * strikeK;
       m.torso.rotation.y = twist;
+      this._atkPose = { armX, armZ, twist, armL: -0.9 * strikeK }; // follow-through residue
       this.attackPose = 1 - u; // legacy mirror for any other reader
     } else {
       m.armL.rotation.x = moving ? Math.sin(ph + Math.PI) * swing * 0.8 : Math.sin(t * 1.7) * 0.05;
       m.armR.rotation.x = moving ? Math.sin(ph) * swing * 0.8 : Math.sin(t * 1.7 + 1) * 0.05;
       m.armR.rotation.z = 0; m.torso.rotation.y *= 0.8;
+      if (this._atkPose) { // follow-through: blend the strike's tail out
+        const d = Math.exp(-dt / 0.055), ap = this._atkPose;
+        ap.armX *= d; ap.armZ *= d; ap.twist *= d; ap.armL *= d;
+        m.armR.rotation.x += ap.armX; m.armR.rotation.z += ap.armZ;
+        m.armL.rotation.x += ap.armL; m.torso.rotation.y += ap.twist;
+        if (Math.abs(ap.armX) < 0.01 && Math.abs(ap.twist) < 0.01) this._atkPose = null;
+      }
     }
     if (this.shielding) { m.armL.rotation.x = -1.35; m.armL.rotation.z = 0.5; }
     // vertical / dash lean + idle breathing
     const targetPitch = this.dashTime > 0 ? 0.42 : (!this.onGround ? (this.vel.y > 0 ? -0.12 : 0.18) : Math.min(0.3, hSpeed * 0.02));
     m.hips.rotation.x += (targetPitch - m.hips.rotation.x) * Math.min(1, dt * 10);
-    m.hips.position.y = 1.04 + (this.onGround && hSpeed < 0.5 ? Math.sin(t * 1.7) * 0.02 : 0);
+    // Idle breathing, plus a gentle double-step bob while running (round-16).
+    const runBob = this.onGround ? Math.abs(Math.sin(ph)) * 0.05 * Math.min(1, swing / 0.85) : 0;
+    m.hips.position.y = 1.04 + runBob + (this.onGround && hSpeed < 0.5 ? Math.sin(t * 1.7) * 0.02 : 0);
     // Run lean (round-9 anim): torso pitches forward with speed (arms
     // already swing in the branches above); eases back at idle.
     const runLean = (moving || hSpeed > 0.6) ? Math.min(0.22, hSpeed * 0.02) : 0;
@@ -453,15 +475,26 @@ export class Player {
     // attack wind-up before snapping straight through the strike. The
     // procedural model has no *2 refs and skips all of this.
     if (m.armL2 && !this.climbing) {
-      m.legL2.rotation.x = Math.max(0, Math.sin(ph - 1.05)) * swing * 1.15;
-      m.legR2.rotation.x = Math.max(0, Math.sin(ph + Math.PI - 1.05)) * swing * 1.15;
+      // Round-16: knee flexion follows a smoothstepped sine lobe — the
+      // old max(0, sin) had a velocity kink at lift-off and touch-down.
+      const knee = x => { const s = Math.sin(x); return s <= 0 ? 0 : s * s * (3 - 2 * s); };
+      m.legL2.rotation.x = knee(ph - 1.05) * swing * 1.15;
+      m.legR2.rotation.x = knee(ph + Math.PI - 1.05) * swing * 1.15;
       m.armL2.rotation.x = -0.38 - Math.max(0, Math.sin(ph)) * swing * 0.4;
       m.armR2.rotation.x = -0.38 - Math.max(0, Math.sin(ph + Math.PI)) * swing * 0.4;
       if (this.attackT < this.attackDur) {
         const u = Math.min(1, this.attackT / this.attackDur);
-        m.armR2.rotation.x = u < 0.18 ? 0.55 * (u / 0.18) : 0.55 * (1 - (u - 0.18) / 0.82) - 0.12;
+        m.armR2.rotation.x = u < wu ? 0.55 * (u / wu) : 0.55 * (1 - (u - wu) / (1 - wu)) - 0.12;
       }
       if (this.shielding) m.armL2.rotation.x = -0.55;
+    }
+    // Shooter charge (round-16): the right palm raises in front of the
+    // chest to meet the forming cube (triggers.js cubeGroup); the left
+    // arm braces lightly. Climbing (below) still wins if both apply.
+    if (this.chargePose && !this.climbing) {
+      m.armR.rotation.x = -1.28; m.armR.rotation.z = -0.12;
+      m.armL.rotation.x = -0.5;
+      if (m.armR2) m.armR2.rotation.x = -0.45;
     }
     // Climb pose (round-11): both hands reach up the wall in alternation,
     // knees bent against it, chest pressed in — driven on the shared

@@ -13,9 +13,9 @@
 // Meteor explosive), blade combos resolved here. All damage uses the
 // round-9 hurtbox tests.
 import * as THREE from 'three';
-import { audio } from './audio.js?v=15';
-import { MAIN_TRIGGERS, defaultLoadout, mainDef } from './save.js?v=15';
-import { getColliders } from './world.js?v=15';
+import { audio } from './audio.js?v=16';
+import { MAIN_TRIGGERS, defaultLoadout, mainDef } from './save.js?v=16';
+import { getColliders } from './world.js?v=16';
 
 // Round-15 (user demand): shooter cubes must NOT pass through
 // buildings. Segment-vs-AABB slab test against the world colliders —
@@ -100,20 +100,33 @@ export class TriggerSystem {
     // mesh at its hand point (0, -0.58, 0.08) as before.
     const mount = p.model.weaponMount || null;
     const mk = (build) => { const grp = new THREE.Group(); build(grp); grp.visible = false; if (mount) mount.add(grp); else { p.model.armR.add(grp); grp.position.set(0, -0.58, 0.08); } return grp; };
+    // Round-16 (canon): a SHOOTER's Trion cube forms in FRONT of the
+    // raised palm — not down at the hip beside the body, where the
+    // in-hand cluster used to sit. Shot clusters therefore hang on a
+    // dedicated anchor in front of the chest (chest height, pushed
+    // toward the facing/aim direction the body already turns to),
+    // parented to the player's root so it follows position + yaw.
+    // Blades keep the hand mount above. player.animate raises the
+    // right palm to meet the cube while charging (chargePose).
+    if (this.cubeGroup) this.cubeGroup.removeFromParent();
+    this.cubeGroup = new THREE.Group();
+    this.cubeGroup.position.set(0, 1.34, 0.62);
+    p.group.add(this.cubeGroup);
+    const mkCube = (build) => { const grp = new THREE.Group(); build(grp); grp.visible = false; this.cubeGroup.add(grp); return grp; };
     const basic = (c, o = .8) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o });
     const cubeCluster = (center, sat, s = 1) => (g => {
       const c = new THREE.Mesh(new THREE.BoxGeometry(0.26 * s, 0.26 * s, 0.26 * s), basic(center, .92)); g.add(c);
       for (const [ox, oy] of [[0.24, 0.1], [-0.24, 0.1], [0.1, -0.24], [-0.1, 0.26]]) { const m = new THREE.Mesh(new THREE.BoxGeometry(0.13 * s, 0.13 * s, 0.13 * s), basic(sat, .9)); m.position.set(ox * s, oy * s, 0); g.add(m); }
     });
     this.weapons = {
-      // Asteroid in hand = a small CLUSTER of glowing cubes (center + 4 satellites)
-      asteroid: mk(cubeCluster(0x9fe8ff, 0xcdf3ff)),
-      // Hound in hand = the same cube grammar in pale violet-white
-      hound: mk(cubeCluster(0xd8c8ff, 0xf2ebff)),
-      // Viper in hand = mint-tinted cube cluster, slightly slimmer
-      viper: mk(cubeCluster(0x7dffce, 0xd2ffe9, 0.9)),
-      // Meteor in hand = a bigger orange-red heavy cube cluster
-      meteor: mk(cubeCluster(0xff7a4d, 0xffc38a, 1.35)),
+      // Asteroid = a small CLUSTER of glowing cubes (center + 4 satellites)
+      asteroid: mkCube(cubeCluster(0x9fe8ff, 0xcdf3ff)),
+      // Hound = the same cube grammar in pale violet-white
+      hound: mkCube(cubeCluster(0xd8c8ff, 0xf2ebff)),
+      // Viper = mint-tinted cube cluster, slightly slimmer
+      viper: mkCube(cubeCluster(0x7dffce, 0xd2ffe9, 0.9)),
+      // Meteor = a bigger orange-red heavy cube cluster
+      meteor: mkCube(cubeCluster(0xff7a4d, 0xffc38a, 1.35)),
       // Kogetsu (round-8): glowing yellow ENERGY blade — bright core spine
       // inside a golden blade, tip segment angled for a slight curve feel.
       kogetsu: mk(g => {
@@ -405,7 +418,7 @@ export class TriggerSystem {
         const d = dir.clone(); d.y += 0.55;
         const a = (i - 2.5) * 0.07, ca = Math.cos(a), sa = Math.sin(a);
         const nd = new THREE.Vector3(d.x * ca - d.z * sa, d.y, d.x * sa + d.z * ca).normalize();
-        this.spawnCube(origin, nd, 16 * speedMult, 5 * dmgMult, { life: 2.8, homing: target, turnRate: gazeGuided ? 8.5 : 5.0, color: 0xd8c8ff, meshScale: sizeMult });
+        this.spawnCube(origin.clone().add(dir.clone().multiplyScalar(0.6)), nd, 16 * speedMult, 5 * dmgMult, { life: 2.8, homing: target, turnRate: gazeGuided ? 8.5 : 5.0, color: 0xd8c8ff, meshScale: sizeMult });
       }
       audio.shoot('hound');
     } else if (def.id === 'viper') {
@@ -415,7 +428,7 @@ export class TriggerSystem {
       for (let i = 0; i < 5; i++) {
         const sign = i === 2 ? 0.25 : (i % 2 === 0 ? 1 : -1);
         const d = dir.clone(); d.x += (i - 2) * 0.03; d.z += (i - 2) * 0.02; d.normalize();
-        this.spawnCube(origin, d, 31 * speedMult, 6 * dmgMult, { life: 1.6, color: 0x7dffce, curve: sign === 0.25 ? 0.25 : 0.5, curveSign: sign < 0 ? -1 : 1, curveStrength: 16 * Math.abs(sign), meshScale: sizeMult });
+        this.spawnCube(origin.clone().add(dir.clone().multiplyScalar(0.6)), d, 31 * speedMult, 6 * dmgMult, { life: 1.6, color: 0x7dffce, curve: sign === 0.25 ? 0.25 : 0.5, curveSign: sign < 0 ? -1 : 1, curveStrength: 16 * Math.abs(sign), meshScale: sizeMult });
       }
       audio.shoot('viper');
     } else if (def.id === 'meteor') {
@@ -506,8 +519,11 @@ export class TriggerSystem {
     if (this.atkCd > 0) this.atkCd -= dt;
     if (this.comboWindow > 0) { this.comboWindow -= dt; if (this.comboWindow <= 0) this.comboStage = 0; }
     // Shooter charge (round-12): while attack is held, the formed cube
-    // grows over ~0.9s — the in-hand cluster swells and sheds Trion
+    // grows over ~0.9s — the chest-front cluster swells and sheds Trion
     // sparks. The shot itself leaves on release (attackRelease).
+    // Round-16: player.animate reads chargePose to raise the palm to
+    // the forming cube.
+    this.player.chargePose = this.charging;
     if (this.charging) {
       this.chargeT = Math.min(1, this.chargeT + dt / 0.9);
       const w = this.weapons[this.def.id];

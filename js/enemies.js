@@ -1,10 +1,10 @@
 // enemies.js — Procedural Trion soldiers with distinct silhouettes + AI.
 // Marmod (burrow melee) / Bamster (charge) / Ilgar (flying bomber) / Rabbit (boss).
 import * as THREE from 'three';
-import { audio } from './audio.js?v=15';
-import { groundHeightAt, getColliders } from './world.js?v=15';
-import { getModel } from './models.js?v=15';
-import { makeBlobShadow } from './effects.js?v=15';
+import { audio } from './audio.js?v=16';
+import { groundHeightAt, getColliders } from './world.js?v=16';
+import { getModel } from './models.js?v=16';
+import { makeBlobShadow } from './effects.js?v=16';
 
 // Player hurtbox (round-9): ONE consistent cylinder for every enemy-side
 // damage test — radius 0.55, height 1.7 (see player.js PLAYER_HURT_R/H).
@@ -132,7 +132,7 @@ export class Enemy {
     if (this.type === 'marmod') { // mole: low armored dome, drill claws, single eye band
       const body = ol(sph(0.85, shell, 0, 0.62, 0, g)); body.scale.set(1.15, 0.78, 1.3);
       for (let i = 0; i < 4; i++) { const sp = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.5, 6), M(0x9aa2ac)); sp.position.set((i % 2 ? 0.35 : -0.35), 1.05, -0.5 + (i >> 1) * 0.55); sp.rotation.x = -0.5; sp.castShadow = true; g.add(sp); } // back spikes
-      bx(0.9, 0.1, 0.9, 0xc8ff4d, 0, 1.02, -0.1, g); // glowing back core plate (yellow-green Trion)
+      bx(0.34, 0.05, 0.13, 0xc8ff4d, 0, 1.13, -0.3, g); // small rear core slit (round-16: the old 0.9x0.9 glow slab read as a cheese patch from above — matches the GLB redesign)
       bx(1.1, 0.22, 0.5, dark, 0, 0.95, 0.35, g);
       for (const s of [-1, 1]) { const claw = bx(0.16, 0.7, 0.3, 0x9aa2ac, s * 0.78, 0.42, 0.55, g); claw.rotation.x = 0.7; claw.rotation.z = s * 0.4; const leg = bx(0.22, 0.5, 0.22, dark, s * 0.5, 0.25, -0.5, g); void leg; }
       eyeAt(0, 0.78, 0.98, 0.13);
@@ -497,7 +497,17 @@ export class Enemy {
           if (this.windup <= 0) { this.group.position.y = 0; if (dist <= this.strikeRange() && this.facingOk(dir) && vOk) player.takeDamage(this.dmg, p, game); this.stateT = 2.0; } // 2.0s cycle (round-9 tune: the tighter strike range slowed marmod DPS; idle death was 87.7s vs the 55-80s band)
         } else if (!buried && dist < 2.2 && this.stateT <= 0) this.windup = 0.5;
       } else if (this.type === 'bamster') {
-        for (let i = 0; i < this.legs.length; i++) this.legs[i].rotation.x = Math.sin(t * 5 + i * Math.PI) * (dist < 40 ? 0.4 : 0);
+        // Round-16 gait: DIAGONAL pairs (FL+BR / FR+BL) with small
+        // per-leg phase detunes, so the four legs no longer swing in
+        // two lockstep pairs; the amplitude eases with actual movement
+        // (full stride in approach/charge, a creep in cooldown, still
+        // when holding) instead of swinging in place out to 40m.
+        const gaitPh = [0, Math.PI + 0.35, Math.PI - 0.3, 0.3]; // legFL, legFR, legBL, legBR
+        const gaitTarget = this.mode === 'charge' ? 0.5
+          : (this.mode === 'approach' && dist < 38 && dist > 2.9) ? 0.38
+          : (this.mode === 'cooldown' && dist > 4) ? 0.16 : 0;
+        this.gaitAmp = (this.gaitAmp || 0) + (gaitTarget - (this.gaitAmp || 0)) * Math.min(1, dt * 6);
+        for (let i = 0; i < this.legs.length; i++) this.legs[i].rotation.x = Math.sin(t * 5 + this.id * 1.7 + gaitPh[i]) * this.gaitAmp;
         if (this.mode === 'windup') { // pawing the ground, head down: clear telegraph
           this.group.position.x += (Math.random() - .5) * 0.05; this.group.position.z += (Math.random() - .5) * 0.05;
           if (this.modeT <= 0) { this.mode = 'charge'; this.modeT = 0.6; this.chargeDir = dir.clone(); }
@@ -523,7 +533,14 @@ export class Enemy {
         }
       } else if (this.type === 'rabbit') {
         const phase = this.hp < this.maxHp * 0.5 ? 1.35 : 1;
-        this.legL.rotation.x = Math.sin(t * 9) * 0.5; this.legR.rotation.x = Math.sin(t * 9 + Math.PI) * 0.5;
+        // Round-16: stride amplitude eases with movement (it swung at
+        // full 0.5 even standing in place) and the free arm counter-
+        // swings gently; the strike arm (armR) is untouched.
+        const rTarget = dist > 1.7 ? 0.5 : 0;
+        this.gaitAmp = (this.gaitAmp || 0) + (rTarget - (this.gaitAmp || 0)) * Math.min(1, dt * 8);
+        this.legL.rotation.x = Math.sin(t * 9 + this.id) * this.gaitAmp;
+        this.legR.rotation.x = Math.sin(t * 9 + this.id + Math.PI) * this.gaitAmp;
+        if (this.windup <= 0) this.armL.rotation.x = -Math.sin(t * 9 + this.id) * this.gaitAmp * 0.45;
         if (this.windup > 0) { // heavy slash telegraph: arm stays raised 0.45s
           this.windup -= dt;
           // Strike moment only, at strikeRange (hurtR 0.75 + 0.55 + 0.15
