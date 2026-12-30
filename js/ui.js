@@ -1,0 +1,78 @@
+// ui.js — HUD updates, minimap, trigger slots, skill icons, messages, end screens.
+import { TRIGGERS } from './triggers.js';
+
+export class UI {
+  constructor() {
+    this.el = id => document.getElementById(id);
+    this.hud = this.el('hud'); this.hpFill = this.el('hp-fill'); this.trionFill = this.el('trion-fill');
+    this.hpText = this.el('hp-text'); this.trionText = this.el('trion-text');
+    this.objective = this.el('objective'); this.comboEl = this.el('combo'); this.comboCount = this.el('combo-count');
+    this.score = this.el('score'); this.timer = this.el('timer');
+    this.slots = this.el('trigger-slots'); this.bossBar = this.el('boss-bar'); this.bossFill = this.el('boss-fill');
+    this.center = this.el('center-msg'); this.vignette = this.el('vignette');
+    this.burstFill = this.el('burst-fill'); this.burstText = this.el('burst-text');
+    this.skillIcons = this.el('skill-icons');
+    this.minimap = this.el('minimap').getContext('2d');
+    this.buildSlots(); this.buildSkillIcons();
+    this.msgTimer = null;
+  }
+  buildSlots() {
+    this.slots.innerHTML = TRIGGERS.map((t, i) => `<div class="slot" data-i="${i}"><span class="key">${t.key} / タップ</span>${t.name}<span class="cost">消費 ${t.cost}</span></div>`).join('');
+    this.slots.querySelectorAll('.slot').forEach(s => s.addEventListener('pointerdown', e => { e.preventDefault(); window.__game?.triggers.switchTo(+s.dataset.i); }));
+  }
+  buildSkillIcons() {
+    this.skillIcons.innerHTML = `<div class="sk-ico" id="sk-skill">スキル<div class="cd hidden"></div></div><div class="sk-ico burst" id="sk-burst">必殺</div>`;
+    this.skSkillCd = this.skillIcons.querySelector('#sk-skill .cd');
+    this.skBurst = this.skillIcons.querySelector('#sk-burst');
+  }
+  updateSkillIcons(trig) {
+    const cd = Math.max(0, trig.skillCd);
+    if (this.skSkillCd) { this.skSkillCd.classList.toggle('hidden', cd <= 0); this.skSkillCd.textContent = cd > 0 ? cd.toFixed(0) : ''; }
+  }
+  showHud() { this.hud.classList.remove('hidden'); }
+  centerMsg(text, ms = 1400) {
+    this.center.textContent = text; this.center.classList.remove('hidden');
+    clearTimeout(this.msgTimer); this.msgTimer = setTimeout(() => this.center.classList.add('hidden'), ms);
+  }
+  updateBossBar(boss) { this.bossBar.classList.remove('hidden'); this.bossFill.style.width = Math.max(0, boss.hp / boss.maxHp * 100) + '%'; }
+  hideBossBar() { this.bossBar.classList.add('hidden'); }
+  update(game) {
+    const p = game.player;
+    this.hpFill.style.width = (p.hp / p.maxHp * 100) + '%'; this.hpText.textContent = `${Math.ceil(p.hp)} / ${p.maxHp}`;
+    this.trionFill.style.width = (p.trion / p.maxTrion * 100) + '%'; this.trionText.textContent = `${Math.floor(p.trion)}`;
+    this.burstFill.style.width = p.burst + '%'; this.burstText.textContent = Math.floor(p.burst) + '%';
+    this.skBurst?.classList.toggle('ready', p.burst >= 100);
+    document.getElementById('btn-burst')?.classList.toggle('ready', p.burst >= 100);
+    this.vignette.classList.toggle('lowhp', p.hp < 30 && game.state === 'playing');
+    this.comboEl.classList.toggle('hidden', p.combo < 2); this.comboCount.textContent = p.combo;
+    this.score.textContent = game.score;
+    const s = Math.floor(game.elapsed); this.timer.textContent = `${String(s / 60 | 0).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+    this.slots.querySelectorAll('.slot').forEach((s, i) => s.classList.toggle('active', i === game.triggers.current));
+    this.updateSkillIcons(game.triggers);
+    this.objective.innerHTML = game.phase === 'boss'
+      ? '⚠ 警戒区域：ラービットを撃破せよ'
+      : `ミッション：トリオン兵を撃破 <b>${game.kills} / ${game.targetKills}</b>${game.kills >= game.targetKills ? '<br>→ 北東の警戒区域へ進め' : ''}`;
+    this.drawMinimap(game);
+  }
+  drawMinimap(game) {
+    const c = this.minimap, S = 140, half = 100;
+    c.clearRect(0, 0, S, S);
+    c.fillStyle = 'rgba(6,26,44,.9)'; c.fillRect(0, 0, S, S);
+    c.strokeStyle = 'rgba(120,200,255,.25)';
+    for (let i = 1; i < 4; i++) { c.beginPath(); c.moveTo(S * i / 4, 0); c.lineTo(S * i / 4, S); c.stroke(); c.beginPath(); c.moveTo(0, S * i / 4); c.lineTo(S, S * i / 4); c.stroke(); }
+    const px = (x) => (x + half) / (half * 2) * S, pz = (z) => (z + half) / (half * 2) * S;
+    c.fillStyle = '#ff5544'; c.fillRect(px(52), pz(-100), px(100) - px(52), pz(-52) - pz(-100)); // forbidden zone
+    c.fillStyle = '#53d9ff'; c.fillRect(px(-17), pz(-86), px(17) - px(-17), 8); // HQ
+    for (const e of game.enemies) { if (!e.alive) continue; c.fillStyle = e.isBoss ? '#ff2222' : '#ffb03a'; c.beginPath(); c.arc(px(e.pos.x), pz(e.pos.z), e.isBoss ? 5 : 3, 0, 7); c.fill(); }
+    const p = game.player; c.save(); c.translate(px(p.pos.x), pz(p.pos.z)); c.rotate(Math.atan2(Math.sin(p.yaw), Math.cos(p.yaw)) * -1 + Math.PI);
+    c.fillStyle = '#fff'; c.beginPath(); c.moveTo(0, -6); c.lineTo(4, 5); c.lineTo(-4, 5); c.closePath(); c.fill(); c.restore();
+  }
+  showEnd(clear, game) {
+    const el = this.el('end-screen'); el.classList.remove('hidden');
+    this.el('end-title').textContent = clear ? 'MISSION CLEAR' : 'BAIL OUT';
+    let rank = '-';
+    if (clear) { const score = game.score - Math.floor(game.elapsed) * 5 - game.damageTaken * 2; rank = score > 5200 ? 'S' : score > 4200 ? 'A' : score > 3000 ? 'B' : 'C'; }
+    this.el('rank').textContent = clear ? rank : '—';
+    this.el('end-stats').textContent = `スコア ${game.score}\nタイム ${this.timer.textContent}\n最大コンボ ${game.player.maxCombo}\n被ダメージ ${Math.round(game.damageTaken)}`;
+  }
+}
