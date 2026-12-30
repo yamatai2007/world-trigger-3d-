@@ -1,0 +1,30 @@
+name: Generate PNG icons
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  icons:
+    if: ${{ !contains(github.event.head_commit.message, 'Generate PNG icons') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install converter
+        run: sudo apt-get update && sudo apt-get install -y librsvg2-bin
+      - name: Generate PNGs from SVG
+        run: |
+          if [ ! -f icons/icon-512.png ]; then
+            rsvg-convert -w 192 -h 192 icons/icon.svg -o icons/icon-192.png
+            rsvg-convert -w 512 -h 512 icons/icon.svg -o icons/icon-512.png
+            rsvg-convert -w 512 -h 512 icons/icon.svg -o icons/icon-maskable-512.png
+            rsvg-convert -w 180 -h 180 icons/icon.svg -o icons/apple-touch-icon.png
+          fi
+      - name: Commit icons
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add icons/*.png
+          git diff --cached --quiet || git commit -m "Generate PNG icons from SVG"
+          git push
