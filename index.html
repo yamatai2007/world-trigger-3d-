@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>TRIGGER ON — 三門市防衛ミッション | World Trigger Fan Game</title>
-<link rel="stylesheet" href="css/style.css?v=4">
+<link rel="stylesheet" href="css/style.css?v=5">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#05101c">
 <meta name="mobile-web-app-capable" content="yes">
@@ -14,12 +14,13 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
 <script type="importmap">
-{ "imports": { "three": "./vendor/three.module.js?v=4" } }
+{ "imports": { "three": "./vendor/three.module.js?v=5" } }
 </script>
 </head>
 <body>
 <div id="game-container">
   <canvas id="game-canvas"></canvas>
+  <div id="cine-vignette"></div>
 
   <!-- HUD -->
   <div id="hud" class="hidden">
@@ -47,6 +48,7 @@
     <div id="hint" class="hidden"></div>
     <div id="center-msg" class="hidden"></div>
     <div id="damage-layer"></div>
+    <div id="dmg-dir"><span id="dmg-dir-chev">▲</span></div>
     <div id="vignette"></div>
   </div>
 
@@ -57,12 +59,13 @@
       <button class="tbtn" id="btn-attack">攻撃</button>
       <button class="tbtn" id="btn-jump">跳躍</button>
       <button class="tbtn" id="btn-dash">回避</button>
-      <button class="tbtn skill" id="btn-skill">スキル</button>
+      <button class="tbtn skill" id="btn-skill">スキル<span class="cd-sweep"></span></button>
     </div>
     <div id="touch-secondary">
-      <button class="tbtn sec burst" id="btn-burst">必殺</button>
+      <button class="tbtn sec burst" id="btn-burst">必殺<span class="cd-sweep"></span></button>
       <button class="tbtn sec" id="btn-switch">切替</button>
       <button class="tbtn sec" id="btn-shield">盾</button>
+      <button class="tbtn sec" id="btn-lock">照準</button>
       <button class="tbtn sec" id="btn-bail">脱出</button>
     </div>
   </div>
@@ -74,9 +77,9 @@
       <h1 class="logo">TRIGGER ON</h1>
       <p class="tagline">目標：トリオン兵を倒して、最後にラービットを倒せばクリア！</p>
       <div class="controls-help">
-        <div><b>PC</b>: WASD 移動 / マウスドラッグ 視点 / 左クリックor J 攻撃(3段コンボ) / Space ジャンプ(×2で二段) / Shift 回避(無敵+残像) / K スキル / L 必殺(ゲージ100%) / E or 1-4 トリガー切替 / F シールド / G グラスホッパー / R ベイルアウト</div>
+        <div><b>PC</b>: WASD 移動 / マウスドラッグ 視点 / 左クリックor J 攻撃(3段コンボ) / Space ジャンプ(×2で二段) / Shift 回避(無敵+残像) / K スキル / L 必殺(ゲージ100%) / E or 1-4 トリガー切替 / F シールド / G グラスホッパー / Q or Tab ロックオン / R ベイルアウト</div>
         <div><b>画質</b>: <label><input type="radio" name="quality" value="high" checked> 高（影・高解像）</label> <label><input type="radio" name="quality" value="low"> 低（モバイル軽量）</label></div>
-        <div><b>スマホ</b>: 左半分を触った場所にスティックが出ます / 視点は自動でついてくるのでドラッグ不要 / 攻撃ボタン連打でOK（近くの敵に自動で向きます）</div>
+        <div><b>スマホ</b>: 左半分を触った場所にスティックが出ます（端まで倒すとスプリント） / 視点は自動でついてくるのでドラッグ不要 / 攻撃ボタン連打でOK（近くの敵に自動で向きます） / 「照準」ボタンでロックオン</div>
       </div>
       <button id="start-btn" class="big-btn">トリガーオン — 出撃</button>
       <div id="start-error" class="start-error hidden"></div>
@@ -153,6 +156,6 @@ if ('serviceWorker' in navigator) {
   }, 6000);
 })();
 </script>
-<script type="module" src="js/main.js?v=4"></script>
+<script type="module" src="js/main.js?v=5"></script>
 </body>
 </html>
