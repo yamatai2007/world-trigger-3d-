@@ -1,9 +1,9 @@
 // enemies.js — Procedural Trion soldiers with distinct silhouettes + AI.
 // Marmod (burrow melee) / Bamster (charge) / Ilgar (flying bomber) / Rabbit (boss).
 import * as THREE from 'three';
-import { audio } from './audio.js?v=11';
-import { groundHeightAt, getColliders } from './world.js?v=11';
-import { getModel } from './models.js?v=11';
+import { audio } from './audio.js?v=12';
+import { groundHeightAt, getColliders } from './world.js?v=12';
+import { getModel } from './models.js?v=12';
 
 // Player hurtbox (round-9): ONE consistent cylinder for every enemy-side
 // damage test — radius 0.55, height 1.7 (see player.js PLAYER_HURT_R/H).

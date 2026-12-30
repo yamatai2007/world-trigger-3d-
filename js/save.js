@@ -11,13 +11,18 @@ export const MAIN_TRIGGERS = [
   { id: 'asteroid', name: 'アステロイド', cost: 4, color: 0x66d9ff, kind: 'shot', desc: '分裂キューブ弾', unlock: null },
   { id: 'hound', name: 'ハウンド', cost: 6, color: 0xd8c8ff, kind: 'shot', desc: '追尾キューブ弾', unlock: { type: 'rank', rank: 'B', text: 'ランクBで解放' } },
   { id: 'viper', name: 'バイパー', cost: 5, color: 0x7dffce, kind: 'shot', desc: '曲射キューブ弾', unlock: { type: 'stage', stage: '2', text: 'Stage 2 クリアで解放' } },
+  { id: 'meteor', name: 'メテオラ', cost: 9, color: 0xff7a4d, kind: 'shot', desc: '爆発キューブ弾（範囲ダメージ）', unlock: { type: 'rank', rank: 'A', text: 'ランクAで解放' } },
   { id: 'kogetsu', name: '弧月', cost: 3, color: 0xffe97a, kind: 'blade', desc: '黄金の刃', unlock: null },
   { id: 'scorpion', name: 'スコーピオン', cost: 2, color: 0x7dffb0, kind: 'blade', desc: '高速の薄刃', unlock: { type: 'stage', stage: '1', text: 'Stage 1 クリアで解放' } },
   { id: 'raygust', name: 'レイガスト', cost: 4, color: 0xff9a5c, kind: 'blade', desc: '変形する重装刃', unlock: { type: 'rank', rank: 'B', text: 'ランクBで解放' } },
 ];
+// NOTE (round-12): Grasshopper is STANDARD EQUIPMENT now (user-approved
+// canon deviation) — the double jump always works, so it left the sub
+// pool entirely. Old saves carrying 'grasshopper' in a sub slot are
+// migrated by sanitize(): the id is no longer in this pool, so the slot
+// simply becomes null and everything else is preserved.
 export const SUB_TRIGGERS = [
   { id: 'shield', name: 'シールド', cost: 0, color: 0xa9f2c6, kind: 'sub', desc: '六角バリアを展開', unlock: null },
-  { id: 'grasshopper', name: 'グラスホッパー', cost: 0, color: 0x53d9ff, kind: 'sub', desc: '二段ジャンプが可能になる', unlock: null },
   { id: 'bagworm', name: 'バグワーム', cost: 0, color: 0xd8dde2, kind: 'sub', desc: '4秒間レーダーから消える', unlock: { type: 'stage', stage: '3', text: 'Stage 3 クリアで解放' } },
   { id: 'senku', name: '旋空', cost: 0, color: 0xfff3b0, kind: 'sub', desc: '弧月の射程が伸びる（パッシブ）', unlock: { type: 'rank', rank: 'A', text: 'ランクAで解放' } },
 ];
@@ -27,7 +32,26 @@ export function mainDef(id) { return MAIN_TRIGGERS.find(t => t.id === id) || nul
 export function subDef(id) { return SUB_TRIGGERS.find(t => t.id === id) || null; }
 
 export function defaultLoadout() {
-  return { main: ['asteroid', 'kogetsu', null, null], sub: ['shield', 'grasshopper', null, null] };
+  // Grasshopper is standard equipment (round-12), so the default sub
+  // side is just the Shield — the pad works with ANY loadout.
+  return { main: ['asteroid', 'kogetsu', null, null], sub: ['shield', null, null, null] };
+}
+// Validate/repair a raw loadout object against the catalogs: unknown or
+// duplicated ids drop to null, sides are padded to 4. Used for the live
+// loadout AND for stored presets. (The ≥1-main guarantee is applied by
+// sanitize()/applyPreset(), not here, so an all-null preset loadout can
+// be told apart from a valid one.)
+export function sanitizeLoadout(lo) {
+  const fixSide = (arr, pool) => {
+    const out = [null, null, null, null];
+    if (Array.isArray(arr)) for (let i = 0; i < 4; i++) {
+      const id = arr[i];
+      if (id && pool.some(t => t.id === id) && !out.includes(id)) out[i] = id;
+    }
+    return out;
+  };
+  const src = lo && typeof lo === 'object' ? lo : {};
+  return { main: fixSide(src.main, MAIN_TRIGGERS), sub: fixSide(src.sub, SUB_TRIGGERS) };
 }
 
 // ---- ranks ------------------------------------------------------------------
@@ -93,23 +117,56 @@ export function isStageUnlocked(save, id) {
   return false;
 }
 
+// ---- loadout presets (round-12) ---------------------------------------------------
+// Three named loadout snapshots stored in the save. `loadout: null`
+// means "nothing saved in this slot yet". Names are user-editable in
+// the editor (short free text, trimmed/capped here).
+export const PRESET_COUNT = 3;
+export function defaultPresets() {
+  return Array.from({ length: PRESET_COUNT }, (_, i) => ({ name: '編成' + (i + 1), loadout: null }));
+}
+function sanitizePresets(raw) {
+  const out = defaultPresets();
+  if (!Array.isArray(raw)) return out;
+  for (let i = 0; i < PRESET_COUNT; i++) {
+    const p = raw[i];
+    if (!p || typeof p !== 'object') continue;
+    const name = typeof p.name === 'string' && p.name.trim() ? p.name.trim().slice(0, 12) : out[i].name;
+    let loadout = null;
+    if (p.loadout) {
+      const lo = sanitizeLoadout(p.loadout);
+      if (lo.main.some(Boolean)) loadout = lo; // a preset with no main trigger is treated as unsaved
+    }
+    out[i] = { name, loadout };
+  }
+  return out;
+}
+// Resolve a stored preset against the CURRENT unlock state: locked
+// entries drop to null (reported in `dropped` so the UI can show a
+// notice line). Returns null when the preset slot is empty.
+export function applyPreset(save, idx) {
+  const pr = save.presets && save.presets[idx];
+  if (!pr || !pr.loadout) return null;
+  const lo = sanitizeLoadout(pr.loadout);
+  const dropped = [];
+  for (const side of ['main', 'sub']) {
+    for (let i = 0; i < 4; i++) {
+      const id = lo[side][i];
+      if (id && !isUnlocked(save, triggerDef(id))) { dropped.push(triggerDef(id).name); lo[side][i] = null; }
+    }
+  }
+  if (!lo.main.some(Boolean)) lo.main[0] = 'asteroid'; // never strand the player (all mains locked away)
+  return { loadout: lo, dropped };
+}
+
 // ---- save shape -----------------------------------------------------------------
 export function defaultSave() {
-  return { v: 1, loadout: defaultLoadout(), points: 0, stages: {} };
+  return { v: 1, loadout: defaultLoadout(), points: 0, stages: {}, presets: defaultPresets() };
 }
 function sanitize(save) {
   const d = defaultSave();
   if (!save || typeof save !== 'object') return d;
-  const lo = save.loadout || {};
-  const fixSide = (arr, pool) => {
-    const out = [null, null, null, null];
-    if (Array.isArray(arr)) for (let i = 0; i < 4; i++) {
-      const id = arr[i];
-      if (id && pool.some(t => t.id === id) && !out.includes(id)) out[i] = id;
-    }
-    return out;
-  };
-  d.loadout = { main: fixSide(lo.main, MAIN_TRIGGERS), sub: fixSide(lo.sub, SUB_TRIGGERS) };
+  d.loadout = sanitizeLoadout(save.loadout);
   if (!d.loadout.main.some(Boolean)) d.loadout.main = defaultLoadout().main; // never strand a player with no attack trigger
   d.points = Math.max(0, Math.floor(+save.points) || 0);
   if (save.stages && typeof save.stages === 'object') {
@@ -118,6 +175,7 @@ function sanitize(save) {
       if (st) d.stages[id] = { cleared: !!st.cleared, bestScore: Math.max(0, Math.floor(+st.bestScore) || 0), bestRank: st.bestRank || null };
     }
   }
+  d.presets = sanitizePresets(save.presets); // old saves (no presets field) get empty presets
   return d;
 }
 export function loadSave() {

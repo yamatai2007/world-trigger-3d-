@@ -39,6 +39,7 @@ export class AudioSys {
     if (kind === 'hound') { this.tone(1180, 0.14, 'sine', 0.08, 340); this.tone(1560, 0.1, 'sine', 0.05, 520, 0.03); } // soft lobbed launch, rising chirp as they home
     else if (kind === 'viper') { this.tone(660, 0.11, 'triangle', 0.09, 990); this.noise(0.06, 0.05, 1800); } // bending whoosh-chirp
     else if (kind === 'asteroid') { this.tone(880, 0.09, 'square', 0.07, 220); this.tone(1320, 0.05, 'square', 0.04, 440, 0.02); } // crisp cube crack + split tick
+    else if (kind === 'meteor') { this.tone(150, 0.28, 'sine', 0.3, 55); this.noise(0.2, 0.2, 320); this.tone(90, 0.3, 'triangle', 0.16, 45, 0.02); } // heavy launch thump for the big explosive cube (detonation itself uses explosion())
     else this.tone(880, 0.09, 'square', 0.07, 220);
   }
   slash(kind) {

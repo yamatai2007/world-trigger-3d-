@@ -2,9 +2,9 @@
 // parts are pivot groups animated in code: idle / run / dash lean / jump / attack poses.
 // Toon Lambert materials + BackSide outline shells on main parts.
 import * as THREE from 'three';
-import { groundHeightAt, collidesAt, WORLD_SIZE } from './world.js?v=11';
-import { audio } from './audio.js?v=11';
-import { getModel } from './models.js?v=11';
+import { groundHeightAt, collidesAt, WORLD_SIZE } from './world.js?v=12';
+import { audio } from './audio.js?v=12';
+import { getModel } from './models.js?v=12';
 
 // Player hurtbox (round-9): ONE consistent cylinder used by every
 // enemy-side damage test (enemy melee strikes, Ilgar bombs, hostile
@@ -167,7 +167,9 @@ export class Player {
     this.debugBox.position.y = PLAYER_HURT_H / 2; this.debugBox.visible = false;
     this.group.add(this.debugBox);
     this.grassPads = []; // live Grasshopper pads {m, life} — faded in update()
-    this.canGrasshopper = true; // loadout gate (round-10): false when 'grasshopper' is not in the sub slots — double jump disabled
+    // Grasshopper is STANDARD EQUIPMENT (round-12, user-approved canon
+    // deviation): the double jump / pad always works, with any loadout
+    // or none. There is deliberately no gate flag anymore.
     this.climbing = false; this.climbDir = { x: 0, z: 1 }; // wall climb state (round-10)
     this.cloaked = false; // Bagworm cloak visual state (round-10)
     this.squashT = 0;    // landing squash timer (round-9 anim)
@@ -175,7 +177,7 @@ export class Player {
     this.reset(new THREE.Vector3(0, 0, 14));
     this.maxHp = 100; this.maxTrion = 100;
     this.hp = this.maxHp; this.trion = this.maxTrion;
-    this.burst = 0; this.combo = 0; this.comboTimer = 0; this.maxCombo = 0;
+    this.combo = 0; this.comboTimer = 0; this.maxCombo = 0;
     this.iframes = 0; this.hurtCd = 0; this.shielding = false;
     this.attackPose = 0; this.attackSide = 1;
   }
@@ -222,12 +224,11 @@ export class Player {
     this.jumps = 0; this.dashCd = 0; this.dashTime = 0; this.grassCd = 0; this.runPhase = 0; this.iframes = 0; this.hurtCd = 0; this.shielding = false;
     this.squashT = 0; this.attackT = 1e9; this.group.scale.set(1, 1, 1);
     if (this.grassPads) { for (const gp of this.grassPads) if (gp.m.parent) gp.m.parent.remove(gp.m); this.grassPads = []; }
-    if (this.hp !== undefined) { this.hp = this.maxHp; this.trion = this.maxTrion; this.burst = 0; this.combo = 0; }
+    if (this.hp !== undefined) { this.hp = this.maxHp; this.trion = this.maxTrion; this.combo = 0; }
   }
   get pos() { return this.group.position; }
   spendTrion(n) { if (this.trion < n) return false; this.trion -= n; return true; }
-  addBurst(n) { this.burst = Math.min(100, this.burst + n); }
-  registerHit(dmg) { this.combo++; this.comboTimer = 2.4; this.maxCombo = Math.max(this.maxCombo, this.combo); this.addBurst(2.2 + dmg * 0.04); }
+  registerHit(dmg) { this.combo++; this.comboTimer = 2.4; this.maxCombo = Math.max(this.maxCombo, this.combo); }
   takeDamage(dmg, fromPos, game) {
     if (this.iframes > 0 || game.state !== 'playing') return false;
     if (game.graceT > 0) return false; // 3s grace period after sortie: no enemy damage
@@ -264,7 +265,8 @@ export class Player {
     this.grassPads.push({ m: pad, life: 0.38, maxLife: 0.38 });
   }
   tryGrasshopper() {
-    if (!this.canGrasshopper) return; // not equipped in the sub slots (round-10)
+    // Standard equipment (round-12): no loadout gate — the pad boost is
+    // always available, exactly like the double jump below.
     if (this.grassCd > 0 || !this.spendTrion(6)) return;
     this.grassCd = 1.6; this.vel.y = 13.5; this.jumps = 1; this.onGround = false;
     this.spawnGrassPad(1);
@@ -369,7 +371,8 @@ export class Player {
     }
     if (this.onGround) { this.vel.y = 11.4; this.jumps = 1; this.onGround = false; audio.jump(); this.effects.ring(this.pos, 0x9fe8ff, 1.1); }
     else if (this.jumps < 2) {
-      if (!this.canGrasshopper) return; // double jump IS the Grasshopper pad — unavailable without the sub trigger
+      // Double jump IS the Grasshopper pad — and Grasshopper is standard
+      // equipment (round-12), so this is always available.
       this.vel.y = 10.4; this.jumps = 2; audio.jump(); this.spawnGrassPad(0.8); this.effects.burst(this.pos.clone(), 0x53d9ff, 7, 2, 0.35, 0); // double jump bounces off a Grasshopper pad (anime)
     }
   }
@@ -382,7 +385,7 @@ export class Player {
     m.legL.rotation.x = moving || hSpeed > 0.6 ? Math.sin(ph) * swing : 0;
     m.legR.rotation.x = moving || hSpeed > 0.6 ? Math.sin(ph + Math.PI) * swing : 0;
     // Attack pose (round-9 anim): anticipation -> strike -> follow-through,
-    // driven by attackT/attackDur (set by triggers.attack/skill). The first
+    // driven by attackT/attackDur (set by triggers.attack/fireShot). The first
     // ~18% (~60ms) winds the arm BACK, then an ease-out swing drives it
     // through, and the torso twist overshoots into the follow-through.
     if (this.attackT < this.attackDur) {

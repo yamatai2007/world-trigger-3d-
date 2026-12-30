@@ -1,12 +1,20 @@
 // triggers.js — Canon 8-slot loadout (main x4 + sub x4, see save.js):
 // the 4 HUD slots are the loadout's MAIN side; sub triggers are passive /
-// utility (shield gate, grasshopper gate, bagworm cloak, senku passive).
-// Shooter patterns (Asteroid split / Hound homing / Viper curved), blade
-// combos, per-trigger skills, and Burst (Full Attack) resolved here.
-// All damage uses the round-9 hurtbox tests.
+// utility (shield gate, bagworm cloak, senku passive). Grasshopper is
+// standard equipment (round-12), no longer a slot at all.
+// ROUND-12 COMBAT PRINCIPLE (user decision): ONE TRIGGER = ONE FUNCTION.
+// There is no skill button, no burst/gauge — the attack input performs
+// ONLY the active main trigger's single function, and depth comes from
+// the loadout + Trion management. Shooter expression without extra
+// moves: HOLDING attack charges the formed cube (bigger cube = more
+// damage + more Trion + a slower, heavier shot); a tap fires the plain
+// volley. It is still just "shooting" — never a named technique.
+// Shooter patterns (Asteroid split / Hound homing / Viper curved /
+// Meteor explosive), blade combos resolved here. All damage uses the
+// round-9 hurtbox tests.
 import * as THREE from 'three';
-import { audio } from './audio.js?v=11';
-import { MAIN_TRIGGERS, defaultLoadout, mainDef } from './save.js?v=11';
+import { audio } from './audio.js?v=12';
+import { MAIN_TRIGGERS, defaultLoadout, mainDef } from './save.js?v=12';
 
 // Back-compat export: the main-pool catalog (ui.js used to import this).
 export const TRIGGERS = MAIN_TRIGGERS;
@@ -17,8 +25,10 @@ export class TriggerSystem {
     this.scene = scene; this.player = player; this.effects = effects; this.game = game;
     this.loadout = (game && game.loadout) || defaultLoadout();
     this.current = this.firstSlot(); // index into loadout.main (never a null slot)
+    this.prevSlot = -1; // quick-swap memory: the main slot used before the current one
     this.atkCd = 0; this.comboStage = 0; this.comboWindow = 0;
-    this.skillCd = 0; this.skillCdMax = 6; this.projectiles = []; this.melees = [];
+    this.chargeT = 0; this.charging = false; // shooter cube charge 0..1 (round-12)
+    this.projectiles = []; this.melees = [];
     this.bagwormT = 0; this.bagwormCd = 0; // cloak active time / cooldown
     this.buildWeaponMeshes();
     // Shield visual (playtest defect: tapping shield showed nothing).
@@ -47,6 +57,8 @@ export class TriggerSystem {
   setLoadout(lo) {
     this.loadout = lo;
     if (!this.loadout.main[this.current]) this.current = this.firstSlot();
+    if (this.prevSlot >= 0 && (this.prevSlot === this.current || !this.loadout.main[this.prevSlot])) this.prevSlot = -1;
+    this.cancelCharge();
     this.comboStage = 0;
     if (this.bagwormT > 0 && !this.hasSub('bagworm')) this.endBagworm();
     this.refreshWeapon();
@@ -71,6 +83,8 @@ export class TriggerSystem {
       hound: mk(cubeCluster(0xd8c8ff, 0xf2ebff)),
       // Viper in hand = mint-tinted cube cluster, slightly slimmer
       viper: mk(cubeCluster(0x7dffce, 0xd2ffe9, 0.9)),
+      // Meteor in hand = a bigger orange-red heavy cube cluster
+      meteor: mk(cubeCluster(0xff7a4d, 0xffc38a, 1.35)),
       // Kogetsu (round-8): glowing yellow ENERGY blade — bright core spine
       // inside a golden blade, tip segment angled for a slight curve feel.
       kogetsu: mk(g => {
@@ -100,8 +114,27 @@ export class TriggerSystem {
     if (i < 0 || i > 3) return;
     if (!this.loadout.main[i]) { this.game.ui?.centerMsg('空きスロット', 600); return; }
     if (i === this.current) return;
-    this.current = i; this.comboStage = 0; this.refreshWeapon(); audio.switchTrig();
+    // Instant switching (round-12): no lockout of any kind — this runs
+    // the same mid-swing, mid-dash, mid-charge (the charge is cancelled).
+    this.prevSlot = this.current;
+    this.current = i; this.comboStage = 0; this.cancelCharge();
+    this.refreshWeapon(); audio.switchTrig();
     this.game.ui?.centerMsg(this.def.name, 650);
+  }
+  // Quick-swap （入替, round-12): swap the active main trigger with the
+  // previously used one — the two-weapon back-and-forth most fights
+  // actually use, on one button (Q on PC). Empty/stale memory = a
+  // no-op with a denied blip + a shake of the swap button.
+  quickSwap() {
+    const t = this.prevSlot;
+    if (t < 0 || t === this.current || !this.loadout.main[t]) { this.game.ui?.denySwap?.(); return; }
+    this.switchTo(t);
+  }
+  cancelCharge() {
+    if (!this.charging) return;
+    this.charging = false; this.chargeT = 0;
+    const w = this.weapons && this.weapons[this.def.id];
+    if (w && this.def.kind === 'shot') w.scale.setScalar(1);
   }
   cycle() { for (let k = 1; k <= 4; k++) { const i = (this.current + k) % 4; if (this.loadout.main[i]) { this.switchTo(i); return; } } }
   nearest(enemies, maxDist) {
@@ -118,18 +151,49 @@ export class TriggerSystem {
     if (lt && lt.alive) { const d = lt.pos.distanceTo(this.player.pos); if (d <= maxDist + 8) return { e: lt, d }; }
     return this.nearest(enemies, maxDist);
   }
+  // The point every shot is aimed at: the CENTER OF THE HURTBOX
+  // (round-12 aim fix). The old target (pos.y + aimHeight) sat near the
+  // TOP of a flying Ilgar's hurtbox band and below a Bamster's — the
+  // hurtbox center is the honest middle for every type, flyers included.
+  aimPointOf(e) { return e.pos.clone().setY(e.pos.y + e.hurtBaseY + e.hurtH / 2); }
   aimDir(enemies) {
-    // soft aim assist: nearest enemy within 26 and in front-ish, else facing dir
     const p = this.player, origin = p.pos.clone().setY(p.pos.y + 1.35);
     const lt = this.game.lockTarget;
-    if (lt && lt.alive) return lt.pos.clone().setY(lt.pos.y + lt.aimHeight).sub(origin).normalize();
+    // Lock-on: aim at the target's actual 3D position INCLUDING height
+    // (a locked Ilgar is aimed at its flying hurtbox, not the ground).
+    if (lt && lt.alive) return this.aimPointOf(lt).sub(origin).normalize();
+    // No lock-on in the real game: fire ALONG THE CAMERA — horizontal
+    // from camYaw, elevation from camPitch (camPitch < 0 = camera low =
+    // looking UP, up to the ~55° clamp). A narrow-cone snap remains: an
+    // enemy whose hurtbox center sits almost exactly where you're
+    // looking (dot >= 0.92, <= 34m) is aimed at dead-center, so looking
+    // up at an Ilgar connects instead of spraying past it.
+    if (typeof this.game.camPitch === 'number') {
+      const yaw = typeof this.game.camYaw === 'number' ? this.game.camYaw : p.yaw;
+      const el = THREE.MathUtils.clamp(-this.game.camPitch, -0.3, 0.96);
+      const dir = new THREE.Vector3(Math.sin(yaw) * Math.cos(el), Math.sin(el), Math.cos(yaw) * Math.cos(el));
+      let best = null, bestDot = 0.92;
+      for (const e of enemies) {
+        if (!e.alive) continue;
+        const to = this.aimPointOf(e).sub(origin);
+        const d = to.length();
+        if (d > 34 || d < 0.01) continue;
+        const dot = to.multiplyScalar(1 / d).dot(dir);
+        if (dot > bestDot) { bestDot = dot; best = e; }
+      }
+      if (best) return this.aimPointOf(best).sub(origin).normalize();
+      return dir;
+    }
+    // Fallback (headless sim / no camera pitch published): the old soft
+    // assist — nearest enemy within 30m, aimed at its hurtbox center.
     let best = null, bestScore = 1e9;
     for (const e of enemies) { if (!e.alive) continue; const d = e.pos.distanceTo(p.pos); if (d > 30) continue; const s = d - (e.isBoss ? 6 : 0); if (s < bestScore) { bestScore = s; best = e; } }
-    if (best) return best.pos.clone().setY(best.pos.y + best.aimHeight).sub(origin).normalize();
+    if (best) return this.aimPointOf(best).sub(origin).normalize();
     return new THREE.Vector3(Math.sin(p.yaw), 0.06, Math.cos(p.yaw)).normalize();
   }
   spawnCube(pos, dir, speed, dmg, opts = {}) {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.3), new THREE.MeshBasicMaterial({ color: opts.color || 0x9fe8ff, transparent: true, opacity: 0.95 }));
+    if (opts.meshScale) mesh.scale.setScalar(opts.meshScale); // charged cubes / Meteor read visibly bigger
     mesh.position.copy(pos); this.scene.add(mesh);
     if (opts.cluster) { // Asteroid carrier reads as a CLUSTER of cubes before it splits (round-8)
       const satMat = new THREE.MeshBasicMaterial({ color: 0xcdf3ff, transparent: true, opacity: 0.9 });
@@ -146,6 +210,7 @@ export class TriggerSystem {
       split: opts.split || 0, gravity: opts.gravity || 0, size: 1.35,
       color: opts.color || 0x9fe8ff, splitDmg: opts.splitDmg || 0,
       sideVec, curveT: opts.curve || 0, curveStrength: opts.curveStrength || 0,
+      aoe: opts.aoe || 0, // Meteor: blast radius on impact (0 = single-target cube)
     });
   }
   // Asteroid carrier detonation: the cluster bursts into its fan of
@@ -191,6 +256,20 @@ export class TriggerSystem {
   }
   attack(enemies) {
     const p = this.player, def = this.def;
+    if (def.kind === 'shot') {
+      // Shooter (round-12): pressing attack only STARTS forming the
+      // cube. The shot leaves on release (attackRelease) at whatever
+      // charge accumulated — a tap is the standard volley, a hold is
+      // the same shot with a bigger cube. Nothing is spent or fired
+      // here; there is no second move hiding behind this trigger.
+      if (this.atkCd > 0 || this.charging) return;
+      if (p.trion < def.cost) { audio.hurt(); return; }
+      if (this.bagwormT > 0) this.endBagworm(); // activating a trigger reveals the user (canon radar logic)
+      this.charging = true; this.chargeT = 0;
+      return;
+    }
+    // Blades: the tap combo, unchanged (one trigger, one function —
+    // cutting — with its 3-stage swing rhythm).
     if (this.atkCd > 0) return;
     if (!p.spendTrion(def.cost)) { audio.hurt(); return; }
     if (this.bagwormT > 0) this.endBagworm(); // firing reveals the user (canon radar logic)
@@ -200,47 +279,18 @@ export class TriggerSystem {
     p.attackPose = 1; p.attackSide = stage === 1 ? -1 : 1;
     p.attackT = 0; p.attackDur = def.id === 'scorpion' ? 0.22 : 0.34; // anticipation clock (round-9 anim; Scorpion is faster)
     // strong aim assist: face the locked-on (or nearest) enemy; melee lunges a step toward it
-    const assist = this.assistTarget(enemies, def.kind === 'shot' ? 34 : 18);
+    const assist = this.assistTarget(enemies, 18);
     if (assist) this.faceTarget(assist);
     const dir = this.aimDir(enemies), origin = p.pos.clone().setY(p.pos.y + 1.35);
     const senku = this.hasSub('senku');
-    if (assist && def.kind !== 'shot') {
+    if (assist) {
       const range0 = def.id === 'kogetsu' ? (senku ? 6.4 : 4.4) : def.id === 'raygust' ? 4.0 : 3.6;
       if (assist.d > range0 + assist.e.hurtR && assist.d < 10) {
         const to = assist.e.pos.clone().sub(p.pos); to.y = 0; to.normalize();
         p.vel.x += to.x * 13; p.vel.z += to.z * 13;
       }
     }
-    if (def.id === 'asteroid') {
-      this.atkCd = 0.34;
-      // Asteroid: one cube that visibly splits into a fan of bullets (stage3 = wider)
-      const n = stage === 2 ? 7 : 5;
-      this.spawnCube(origin.clone().add(dir.clone().multiplyScalar(0.8)), dir, 30, 0, { life: 0.14, split: n, splitDmg: 7 * mult, cluster: true });
-      audio.shoot('asteroid');
-    } else if (def.id === 'hound') {
-      this.atkCd = 0.52;
-      // Hound: cubes lob up/forward, then STEER onto the target (canon:
-      // tracking Asteroid variant). Lower per-cube damage, higher cost.
-      // No assist target in range -> acquire the nearest enemy within 60m.
-      const target = assist ? assist.e : (this.nearest(enemies, 60)?.e || null);
-      for (let i = 0; i < 6; i++) {
-        const d = dir.clone(); d.y += 0.55;
-        const a = (i - 2.5) * 0.07, ca = Math.cos(a), sa = Math.sin(a);
-        const nd = new THREE.Vector3(d.x * ca - d.z * sa, d.y, d.x * sa + d.z * ca).normalize();
-        this.spawnCube(origin, nd, 16, 5 * mult, { life: 2.8, homing: target, turnRate: 5.5, color: 0xd8c8ff });
-      }
-      audio.shoot('hound');
-    } else if (def.id === 'viper') {
-      this.atkCd = 0.38;
-      // Viper: cubes bend sideways for the first 0.5s (alternating), then
-      // fly straight — shoots around cover (canon: preset trajectory).
-      for (let i = 0; i < 5; i++) {
-        const sign = i === 2 ? 0.25 : (i % 2 === 0 ? 1 : -1);
-        const d = dir.clone(); d.x += (i - 2) * 0.03; d.z += (i - 2) * 0.02; d.normalize();
-        this.spawnCube(origin, d, 31, 6 * mult, { life: 1.6, color: 0x7dffce, curve: sign === 0.25 ? 0.25 : 0.5, curveSign: sign < 0 ? -1 : 1, curveStrength: 16 * Math.abs(sign) });
-      }
-      audio.shoot('viper');
-    } else {
+    {
       const range = def.id === 'kogetsu' ? (senku ? 6.4 : 4.4) : def.id === 'raygust' ? 4.0 : 3.6;
       const base = def.id === 'scorpion' ? 8 : def.id === 'raygust' ? 13 : 12;
       this.atkCd = def.id === 'scorpion' ? 0.24 : 0.4;
@@ -268,98 +318,101 @@ export class TriggerSystem {
       if (stage === 2) this.effects.addHitstop(0.045);
     }
   }
-  skill(enemies) {
+  // Shooter release (round-12): the attack input was let go — the
+  // formed cube leaves at the accumulated charge. Charge raises damage
+  // (x1.0 -> x1.9), Trion cost (x1.0 -> x2.1) and cooldown, and slows
+  // the shot slightly: a heavier cube, not a different technique. If
+  // the full charge isn't affordable, the charge falls back to what
+  // the Trion pool CAN pay for (down to a plain tap shot).
+  attackRelease(enemies) {
+    if (!this.charging) return;
+    this.charging = false;
+    const w = this.weapons[this.def.id]; if (w) w.scale.setScalar(1);
+    let c = this.chargeT; this.chargeT = 0;
     const p = this.player, def = this.def;
-    if (this.skillCd > 0 || !p.spendTrion(18)) return;
-    this.skillCd = this.skillCdMax; const sk = this.assistTarget(enemies, 34); if (sk) this.faceTarget(sk);
-    const dir = this.aimDir(enemies), origin = p.pos.clone().setY(p.pos.y + 1.35);
-    p.attackPose = 1; p.attackSide = 1; p.attackT = 0; p.attackDur = 0.4;
-    if (def.id === 'asteroid') { // Split barrage: three splitting carriers + a direct fan
-      for (let i = 0; i < 3; i++) { const d = dir.clone(); d.x += (i - 1) * 0.2; d.y += 0.1; this.spawnCube(origin, d.normalize(), 28, 0, { life: 0.16, split: 6, splitDmg: 8, cluster: true }); }
-      for (let i = 0; i < 10; i++) { const d = dir.clone(); d.x += (Math.random() - .5) * .7; d.y += (Math.random() - .3) * .4; d.z += (Math.random() - .5) * .7; this.spawnCube(origin, d.normalize(), 30, 6, { life: 1.5 }); }
-      audio.shoot('asteroid');
-    } else if (def.id === 'hound') { // Homing swarm: a dozen steering cubes
-      const target = sk ? sk.e : (this.nearest(enemies, 60)?.e || null);
-      for (let i = 0; i < 12; i++) { const d = dir.clone(); d.x += (Math.random() - .5) * .6; d.y += 0.35 + Math.random() * .35; d.z += (Math.random() - .5) * .6; this.spawnCube(origin, d.normalize(), 18, 7, { life: 3, homing: target, turnRate: 6, color: 0xd8c8ff }); }
-      audio.shoot('hound');
-    } else if (def.id === 'viper') { // Spiral barrage: strong alternating bends
-      for (let i = 0; i < 14; i++) {
-        const sign = i % 2 === 0 ? 1 : -1;
-        const d = dir.clone(); d.x += (Math.random() - .5) * .25; d.y += (Math.random() - .2) * .3; d.z += (Math.random() - .5) * .25;
-        this.spawnCube(origin, d.normalize(), 30, 6, { life: 1.8, color: 0x7dffce, curve: 0.55, curveSign: sign, curveStrength: 22 });
-      }
-      audio.shoot('viper');
-    } else if (def.id === 'kogetsu') { // Senkuu: extended long slash
-      const senku = this.hasSub('senku');
-      const range = senku ? 11 : 8.5;
-      this.effects.slashArc(origin, dir, 0xfff3b0, range); audio.slash('kogetsu');
-      this.melees.push({ pos: p.pos.clone(), dir, range: range + 0.5, dmg: senku ? 34 : 30, arc: 0.75, life: 0.12, color: 0xffe97a, kb: 12 });
-      this.effects.addHitstop(0.07); this.effects.addShake(0.18);
-    } else if (def.id === 'scorpion') { // dashing double strike (air combo friendly)
-      p.vel.x += Math.sin(p.yaw) * 17; p.vel.z += Math.cos(p.yaw) * 17; if (!p.onGround) p.vel.y = Math.max(p.vel.y, 2);
-      this.effects.afterimage(p.group, 0x7dffb0); audio.dash();
-      this.melees.push({ pos: p.pos.clone(), dir, range: 3.4, dmg: 17, arc: Math.PI / 3, life: 0.14, color: 0x7dffb0, kb: 6 });
-    } else { // Raygust Thruster: forward burst + wide slash
-      p.vel.x += Math.sin(p.yaw) * 21; p.vel.z += Math.cos(p.yaw) * 21;
-      this.effects.burst(origin, 0xff9a5c, 14, 4, 0.4, 0); audio.explosion();
-      this.melees.push({ pos: p.pos.clone(), dir, range: 3.8, dmg: 24, arc: Math.PI / 3, life: 0.12, color: 0xff9a5c, kb: 13 });
-      this.effects.addShake(0.2);
-    }
-    this.game.ui?.updateSkillIcons(this);
+    if (def.kind !== 'shot' || this.atkCd > 0) return;
+    let cost = Math.round(def.cost * (1 + 1.1 * c));
+    if (p.trion < cost) { c = Math.max(0, Math.min(c, (p.trion / def.cost - 1) / 1.1)); cost = Math.round(def.cost * (1 + 1.1 * c)); }
+    if (!p.spendTrion(cost)) { audio.hurt(); return; }
+    this.fireShot(enemies, c);
   }
-  burst(enemies) {
+  fireShot(enemies, c) {
     const p = this.player, def = this.def;
-    if (p.burst < 100) return;
-    p.burst = 0;
-    if (this.bagwormT > 0) this.endBagworm();
-    this.effects.cutin('FULL ATTACK — ' + def.name.toUpperCase());
-    this.effects.flash(0.8); this.effects.addSlowmo(0.55); this.effects.addShake(0.5);
-    audio.explosion(); audio.bailout();
-    p.attackT = 0; p.attackDur = 0.45; p.attackSide = 1;
-    const origin = p.pos.clone().setY(p.pos.y + 1.4), dir = this.aimDir(enemies);
-    const fwd = new THREE.Vector3(Math.sin(p.yaw), 0, Math.cos(p.yaw));
-    // FULL ATTACK is the GRAND VERSION OF THE EQUIPPED TRIGGER
-    // (round-9; hound/viper added round-10) — follows the active MAIN
-    // trigger; sub triggers (bagworm/senku) have no burst of their own.
-    if (def.id === 'asteroid') { // Cube barrage: a dense volley + splitting carriers
-      for (let i = 0; i < 30; i++) { const d = dir.clone(); d.x += (Math.random() - .5) * 1.0; d.y += (Math.random() - .3) * .6; d.z += (Math.random() - .5) * 1.0; this.spawnCube(origin, d.normalize(), 27 + Math.random() * 9, 9, { life: 1.7, color: 0xffe97a }); }
-      for (let i = 0; i < 3; i++) { const d = dir.clone(); d.x += (i - 1) * 0.22; d.y += 0.12; this.spawnCube(origin, d.normalize(), 28, 0, { life: 0.16, split: 6, splitDmg: 8, cluster: true, color: 0xffe97a }); }
-      this.effects.ring(p.pos, 0xffe97a, 8);
-    } else if (def.id === 'hound') { // Homing swarm FULL: two dozen steering cubes
-      const sk = this.assistTarget(enemies, 40);
-      const target = sk ? sk.e : (this.nearest(enemies, 60)?.e || null);
-      for (let i = 0; i < 24; i++) { const d = dir.clone(); d.x += (Math.random() - .5) * 1.1; d.y += 0.3 + Math.random() * .6; d.z += (Math.random() - .5) * 1.1; this.spawnCube(origin, d.normalize(), 19, 7, { life: 3.2, homing: target, turnRate: 6, color: 0xe6daff }); }
-      this.effects.ring(p.pos, 0xd8c8ff, 8);
+    const dmgMult = 1 + 0.9 * c;    // bigger cube = heavier hit
+    const speedMult = 1 - 0.15 * c; // ...on a slower, weightier release
+    const sizeMult = 1 + 0.55 * c;  // ...that visibly reads bigger
+    p.attackPose = 1; p.attackSide = 1; p.attackT = 0; p.attackDur = 0.3;
+    const assist = this.assistTarget(enemies, 34);
+    // Facing: a locked-on target turns the body to it; free camera aim
+    // faces the body down the camera; the headless fallback keeps the
+    // old soft-assist facing.
+    if (this.game.lockTarget && assist) this.faceTarget(assist);
+    else if (typeof this.game.camPitch === 'number' && typeof this.game.camYaw === 'number') p.yaw = this.game.camYaw;
+    else if (assist) this.faceTarget(assist);
+    const dir = this.aimDir(enemies), origin = p.pos.clone().setY(p.pos.y + 1.35);
+    if (def.id === 'asteroid') {
+      this.atkCd = 0.34 * (1 + 0.35 * c);
+      // Asteroid: one cube that visibly splits into a fan of bullets.
+      // Round-12 retune: split 5 -> 6 (volley 35 -> 42 dmg). With the
+      // skill/burst damage gone and tap-fire costing a frame per volley,
+      // the canonical-seed sim fell to the band floor (9 kills@60 vs 12
+      // in v10); +1 cube restores the headroom.
+      this.spawnCube(origin.clone().add(dir.clone().multiplyScalar(0.8)), dir, 30 * speedMult, 0, { life: 0.14, split: 6, splitDmg: 7 * dmgMult, cluster: true, meshScale: sizeMult });
+      audio.shoot('asteroid');
+    } else if (def.id === 'hound') {
+      this.atkCd = 0.52 * (1 + 0.35 * c);
+      // Hound: cubes lob up/forward, then STEER onto the target (canon:
+      // tracking Asteroid variant). Lower per-cube damage, higher cost.
+      // No assist target in range -> acquire the nearest enemy within 60m.
+      const target = assist ? assist.e : (this.nearest(enemies, 60)?.e || null);
+      for (let i = 0; i < 6; i++) {
+        const d = dir.clone(); d.y += 0.55;
+        const a = (i - 2.5) * 0.07, ca = Math.cos(a), sa = Math.sin(a);
+        const nd = new THREE.Vector3(d.x * ca - d.z * sa, d.y, d.x * sa + d.z * ca).normalize();
+        this.spawnCube(origin, nd, 16 * speedMult, 5 * dmgMult, { life: 2.8, homing: target, turnRate: 5.5, color: 0xd8c8ff, meshScale: sizeMult });
+      }
       audio.shoot('hound');
-    } else if (def.id === 'viper') { // Spiral FULL: a double helix of bending cubes
-      for (let i = 0; i < 26; i++) {
-        const sign = i % 2 === 0 ? 1 : -1;
-        const d = dir.clone(); d.x += (Math.random() - .5) * .5; d.y += (Math.random() - .25) * .45; d.z += (Math.random() - .5) * .5;
-        this.spawnCube(origin, d.normalize(), 30, 7, { life: 1.9, color: 0x7dffce, curve: 0.6, curveSign: sign, curveStrength: 26 });
+    } else if (def.id === 'viper') {
+      this.atkCd = 0.38 * (1 + 0.35 * c);
+      // Viper: cubes bend sideways for the first 0.5s (alternating), then
+      // fly straight — shoots around cover (canon: preset trajectory).
+      for (let i = 0; i < 5; i++) {
+        const sign = i === 2 ? 0.25 : (i % 2 === 0 ? 1 : -1);
+        const d = dir.clone(); d.x += (i - 2) * 0.03; d.z += (i - 2) * 0.02; d.normalize();
+        this.spawnCube(origin, d, 31 * speedMult, 6 * dmgMult, { life: 1.6, color: 0x7dffce, curve: sign === 0.25 ? 0.25 : 0.5, curveSign: sign < 0 ? -1 : 1, curveStrength: 16 * Math.abs(sign), meshScale: sizeMult });
       }
-      this.effects.ring(p.pos, 0x7dffce, 8);
       audio.shoot('viper');
-    } else if (def.id === 'kogetsu') { // Giant Senku: one huge traveling slash wave + a close radial cut
-      const senku = this.hasSub('senku');
-      this.spawnSlashWave(origin, dir, 46, 0xffe97a, 2.6, senku ? { speed: 26, life: 0.6 } : {});
-      this.effects.slashArc(origin, dir, 0xffe97a, 9, { linger: 2, core: 0xfffbe8 });
-      this.melees.push({ pos: p.pos.clone(), dir, range: 5, dmg: 30, arc: Math.PI, life: 0.2, color: 0xffe97a, kb: 16 });
-      this.effects.addHitstop(0.09);
-    } else if (def.id === 'scorpion') { // Thousand-sting fan: five thin arcs + strikes fanned across the front
-      for (const a of [-0.52, -0.26, 0, 0.26, 0.52]) {
-        const d = new THREE.Vector3(fwd.x * Math.cos(a) - fwd.z * Math.sin(a), 0, fwd.x * Math.sin(a) + fwd.z * Math.cos(a));
-        this.effects.slashArc(origin, d, 0x7dffb0, 4.6, { thin: 0.5, linger: 0.8 });
-        this.melees.push({ pos: p.pos.clone(), dir: d, range: 4.2, dmg: 16, arc: Math.PI / 3, life: 0.14, color: 0x7dffb0, kb: 6 });
-      }
-      this.effects.speedLines(origin, fwd, 0xd8ffe9, 8);
-      this.effects.afterimage(p.group, 0x7dffb0);
-    } else { // Raygust Thruster FULL: jet charge + huge orange arc + shield-form flash
-      p.vel.x += fwd.x * 24; p.vel.z += fwd.z * 24; p.iframes = Math.max(p.iframes, 0.35);
-      this.effects.slashArc(origin, dir, 0xff9a5c, 6, { linger: 1.4, core: 0xffe3c2 });
-      this.melees.push({ pos: p.pos.clone(), dir, range: 5, dmg: 42, arc: Math.PI / 2.2, life: 0.18, color: 0xff9a5c, kb: 17 });
-      this.effects.burst(origin, 0xff9a5c, 30, 7, 0.8, 0); this.effects.ring(p.pos, 0xff9a5c, 6);
+    } else if (def.id === 'meteor') {
+      this.atkCd = 0.85 * (1 + 0.3 * c);
+      // Meteor (round-12): ONE heavy explosive cube on a slow cycle.
+      // Direct hit, ground burst or fuse end — it always detonates
+      // (see explodeAoE): every hurtbox inside the radius takes damage,
+      // falling off to 50% at the edge.
+      this.spawnCube(origin.clone().add(dir.clone().multiplyScalar(0.8)), dir, 24 * speedMult, 26 * dmgMult, { life: 2.2, color: 0xff7a4d, aoe: 2.2 * (1 + 0.25 * c), meshScale: 1.9 * sizeMult });
+      audio.shoot('meteor');
     }
-    this.effects.burst(origin, 0xffe97a, 20, 8, 0.9, 0);
+  }
+  // Meteor detonation: AoE against the round-9 hurtbox cylinders —
+  // the blast distance is measured to the hurtbox SURFACE (horizontal
+  // gap to the cylinder + vertical gap to its band), and damage falls
+  // linearly from 100% at the surface to 50% at the radius edge.
+  explodeAoE(pos, radius, dmg, enemies) {
+    for (const e of enemies) {
+      if (!e.alive) continue;
+      const dh = Math.max(0, Math.hypot(pos.x - e.pos.x, pos.z - e.pos.z) - e.hurtR);
+      const eBase = e.pos.y + e.hurtBaseY, eTop = eBase + e.hurtH;
+      const dv = pos.y < eBase ? eBase - pos.y : pos.y > eTop ? pos.y - eTop : 0;
+      const dist = Math.hypot(dh, dv);
+      if (dist > radius) continue;
+      const dir = e.pos.clone().sub(pos); dir.y = 0;
+      if (dir.lengthSq() < 0.01) dir.set(0, 0, 1); dir.normalize();
+      e.takeDamage(dmg * (1 - 0.5 * (dist / radius)), dir, this.game, 7);
+    }
+    this.effects.burst(pos, 0xff7a4d, 26, 7, 0.55, -4);
+    this.effects.shards(pos, 0xffc38a, 8, 6.5);
+    this.effects.ring(pos, 0xff9a5c, radius * 1.7);
+    this.effects.addShake(0.3);
+    audio.explosion();
   }
   setShield(on) {
     const p = this.player;
@@ -388,14 +441,25 @@ export class TriggerSystem {
   clearField() { // used by direct retry: remove all live projectiles/melees and reset state
     for (const pr of this.projectiles) { this.scene.remove(pr.mesh); if (pr.glowMesh) this.scene.remove(pr.glowMesh); }
     this.projectiles = []; this.melees = [];
-    this.atkCd = 0; this.skillCd = 0; this.comboStage = 0; this.comboWindow = 0;
+    this.atkCd = 0; this.comboStage = 0; this.comboWindow = 0;
+    this.cancelCharge();
     this.endBagworm(); this.bagwormCd = 0;
-    this.current = this.firstSlot(); this.refreshWeapon(); this.setShield(false);
+    this.current = this.firstSlot(); this.prevSlot = -1; this.refreshWeapon(); this.setShield(false);
   }
   update(dt, enemies) {
     if (this.atkCd > 0) this.atkCd -= dt;
-    if (this.skillCd > 0) this.skillCd -= dt;
     if (this.comboWindow > 0) { this.comboWindow -= dt; if (this.comboWindow <= 0) this.comboStage = 0; }
+    // Shooter charge (round-12): while attack is held, the formed cube
+    // grows over ~0.9s — the in-hand cluster swells and sheds Trion
+    // sparks. The shot itself leaves on release (attackRelease).
+    if (this.charging) {
+      this.chargeT = Math.min(1, this.chargeT + dt / 0.9);
+      const w = this.weapons[this.def.id];
+      if (w) {
+        w.scale.setScalar(1 + 0.7 * this.chargeT);
+        if (Math.random() < 0.45) { const wp = new THREE.Vector3(); w.getWorldPosition(wp); this.effects.trail(wp, 0xffe97a); }
+      }
+    }
     // Bagworm timers + the game-level flag enemies read to lose track.
     if (this.bagwormCd > 0) this.bagwormCd -= dt;
     if (this.bagwormT > 0) { this.bagwormT -= dt; if (this.bagwormT <= 0) this.endBagworm(); }
@@ -411,7 +475,11 @@ export class TriggerSystem {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const pr = this.projectiles[i]; pr.life -= dt;
       if (pr.split && pr.life <= 0) this.splitCarrier(pr);
-      if (pr.life <= 0 || pr.mesh.position.y < 0) { this.scene.remove(pr.mesh); if (pr.glowMesh) this.scene.remove(pr.glowMesh); this.projectiles.splice(i, 1); continue; }
+      if (pr.life <= 0 || pr.mesh.position.y < 0) {
+        // Meteor detonates wherever its flight ends (ground burst / fuse).
+        if (pr.aoe) { const bp = pr.mesh.position.clone(); bp.y = Math.max(bp.y, 0.4); this.explodeAoE(bp, pr.aoe, pr.dmg, enemies); }
+        this.scene.remove(pr.mesh); if (pr.glowMesh) this.scene.remove(pr.glowMesh); this.projectiles.splice(i, 1); continue;
+      }
       // Homing (Hound): steer toward the target; if it died mid-flight,
       // re-acquire the nearest living enemy so the volley isn't wasted.
       if (pr.homing && !pr.homing.alive) {
@@ -419,7 +487,7 @@ export class TriggerSystem {
         for (const e of enemies) { if (!e.alive) continue; const d = e.pos.distanceTo(pr.mesh.position); if (d < bd) { bd = d; best = e; } }
         pr.homing = best;
       }
-      if (pr.homing && pr.homing.alive) { const want = pr.homing.pos.clone().setY(pr.homing.pos.y + pr.homing.aimHeight).sub(pr.mesh.position).normalize().multiplyScalar(pr.vel.length()); pr.vel.lerp(want, Math.min(1, dt * (pr.turnRate || 4.2))); }
+      if (pr.homing && pr.homing.alive) { const want = this.aimPointOf(pr.homing).sub(pr.mesh.position).normalize().multiplyScalar(pr.vel.length()); pr.vel.lerp(want, Math.min(1, dt * (pr.turnRate || 4.2))); }
       // Viper curve: lateral bend force while curveT lasts, then straight
       // (velocity renormalized so the bend curves the path, not the speed).
       if (pr.curveT > 0 && pr.sideVec) { pr.vel.addScaledVector(pr.sideVec, pr.curveStrength * dt); pr.curveT -= dt; pr.vel.setLength(pr.speed); }
@@ -440,6 +508,8 @@ export class TriggerSystem {
         if (dx * dx + dz * dz > rr * rr) continue;
         const py = pr.mesh.position.y, eBase = e.pos.y + e.hurtBaseY - 0.3, eTop = eBase + e.hurtH + 0.6;
         if (py < eBase || py > eTop) continue;
+        // Meteor: contact = detonation (the AoE pass does the damage).
+        if (pr.aoe) { this.explodeAoE(pr.mesh.position.clone(), pr.aoe, pr.dmg, enemies); this.scene.remove(pr.mesh); this.projectiles.splice(i, 1); break; }
         // Asteroid carrier (dmg 0, split pending): on CONTACT it bursts
         // into its fan right there — previously the generic hit test
         // consumed it for 0 damage, so a point-blank enemy (inside the

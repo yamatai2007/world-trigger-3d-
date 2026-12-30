@@ -1,15 +1,15 @@
 // main.js — game glue: renderer/camera, input (PC + touch, any orientation),
 // mission phases, hostile projectiles, bail out, hitstop/slow-mo timescale.
 import * as THREE from 'three';
-import { buildWorld, BOSS_POS, groundHeightAt, collidesAt, camBlockedAt } from './world.js?v=11';
-import { Player } from './player.js?v=11';
-import { TriggerSystem } from './triggers.js?v=11';
-import { spawnWave, spawnBoss, setHitboxDebug, PLAYER_HURT_R, PLAYER_HURT_H } from './enemies.js?v=11';
-import { Effects } from './effects.js?v=11';
-import { UI } from './ui.js?v=11';
-import { audio } from './audio.js?v=11';
-import { loadSave, persistSave, applyMissionResult, stageDef, isStageUnlocked, rankFor, nextRank, isUnlocked, MAIN_TRIGGERS, SUB_TRIGGERS } from './save.js?v=11';
-import { loadModels } from './models.js?v=11';
+import { buildWorld, BOSS_POS, groundHeightAt, collidesAt, camBlockedAt } from './world.js?v=12';
+import { Player } from './player.js?v=12';
+import { TriggerSystem } from './triggers.js?v=12';
+import { spawnWave, spawnBoss, setHitboxDebug, PLAYER_HURT_R, PLAYER_HURT_H } from './enemies.js?v=12';
+import { Effects } from './effects.js?v=12';
+import { UI } from './ui.js?v=12';
+import { audio } from './audio.js?v=12';
+import { loadSave, persistSave, applyMissionResult, stageDef, isStageUnlocked, rankFor, nextRank, isUnlocked, applyPreset, sanitizeLoadout, MAIN_TRIGGERS, SUB_TRIGGERS } from './save.js?v=12';
+import { loadModels } from './models.js?v=12';
 
 const canvas = document.getElementById('game-canvas');
 const quality = () => (document.querySelector('input[name="quality"]:checked')?.value || 'high');
@@ -32,7 +32,7 @@ const game = {
   state: 'title', phase: 'soldiers', camYaw: Math.PI, score: 0, kills: 0, targetKills: 12,
   elapsed: 0, damageTaken: 0, enemies: [], boss: null, hostile: [],
   graceT: 0, attackers: new Set(), // grace period timer + engagement-token holders
-  lockTarget: null, // lock-on target (round-5); marker + attack/skill homing only — the camera NEVER follows it (round-7)
+  lockTarget: null, // lock-on target (round-5); marker + attack homing only — the camera NEVER follows it (round-7)
   // round-10: progression / stages / loadout state
   save: null, loadout: null, selectedStage: '1', stage: null,
   waveIndex: 0, waveKills: 0, waveTarget: 0, waveTotal: 1,
@@ -138,7 +138,6 @@ function initWorld() {
   world = buildWorld(scene, q);
   effects = new Effects(scene); game.effects = effects;
   game.player = new Player(scene, effects);
-  game.player.canGrasshopper = game.loadout.sub.includes('grasshopper'); // sub-trigger gate (round-10)
   ui = new UI(); game.ui = ui;
   game.triggers = new TriggerSystem(scene, game.player, effects, game);
 }
@@ -170,13 +169,12 @@ addEventListener('keydown', e => {
   if (e.repeat) return; keys[e.code] = true;
   if (game.state !== 'playing') return;
   const p = game.player, t = game.triggers;
-  if (e.code === 'Tab' || e.code === 'KeyQ') { toggleLockOn(); return; }
+  if (e.code === 'Tab') { toggleLockOn(); return; }
+  if (e.code === 'KeyQ') { t.quickSwap(); return; } // 入替 (round-12): swap with the previously used main trigger
   if (e.code === 'Space') { e.preventDefault(); p.jump(); }
   if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') p.tryDash(currentMoveDir());
   if (e.code === 'KeyJ') attackHeld = true;
   if (e.code === 'KeyF') shieldHeld = true;
-  if (e.code === 'KeyK') t.skill(game.enemies);
-  if (e.code === 'KeyL') t.burst(game.enemies);
   if (e.code === 'KeyG') p.tryGrasshopper();
   if (e.code === 'KeyC') t.toggleBagworm();
   if (e.code === 'KeyR') game.bailOut(true);
@@ -209,7 +207,11 @@ canvas.addEventListener('pointerdown', e => { lastPX = e.clientX; lastPY = e.cli
 canvas.addEventListener('pointermove', e => {
   if (!dragging || e.pointerType !== 'mouse') return;
   const dx = e.clientX - lastPX, dy = e.clientY - lastPY; lastPX = e.clientX; lastPY = e.clientY;
-  camYaw -= dx * 0.0052; camPitch = THREE.MathUtils.clamp(camPitch + dy * 0.004, 0.02, 0.85);
+  // Pitch clamp (round-12 aim fix): the DOWNWARD end is unchanged
+  // (0.85), but the range now extends to -0.95 so the camera can drop
+  // below the player and LOOK UP ~55° at flying enemies. Still 100%
+  // manual — only this drag handler (and its touch twin) writes it.
+  camYaw -= dx * 0.0052; camPitch = THREE.MathUtils.clamp(camPitch + dy * 0.004, -0.95, 0.85);
 });
 // touch camera drag: right half of the screen, handled in the joy-zone pointer logic below
 addEventListener('pointerup', e => { if (e.pointerType !== 'mouse') return; dragging = false; if (!keys.KeyJ) attackHeld = false; });
@@ -253,7 +255,7 @@ canvas.addEventListener('pointerdown', e => {
 canvas.addEventListener('pointermove', e => {
   if (e.pointerId !== camTouchId) return;
   const dx = e.clientX - camLX, dy = e.clientY - camLY; camLX = e.clientX; camLY = e.clientY;
-  camYaw -= dx * 0.006; camPitch = THREE.MathUtils.clamp(camPitch + dy * 0.004, 0.02, 0.85);
+  camYaw -= dx * 0.006; camPitch = THREE.MathUtils.clamp(camPitch + dy * 0.004, -0.95, 0.85); // up-look range, same as mouse (round-12)
 });
 const camTouchEnd = e => { if (e.pointerId === camTouchId) camTouchId = null; };
 canvas.addEventListener('pointerup', camTouchEnd); canvas.addEventListener('pointercancel', camTouchEnd);
@@ -289,8 +291,10 @@ bindHold('btn-dash', () => game.state === 'playing' && game.player.tryDash(curre
 bindHold('btn-shield', () => shieldHeld = true, () => shieldHeld = false);
 bindHold('btn-lock', () => toggleLockOn());
 bindHold('btn-bagworm', () => game.state === 'playing' && game.triggers.toggleBagworm());
-bindHold('btn-skill', () => game.state === 'playing' && game.triggers.skill(game.enemies));
-bindHold('btn-burst', () => game.state === 'playing' && game.triggers.burst(game.enemies));
+// 入替 (round-12) sits where the skill button used to be: quick-swap to
+// the previously used main trigger. (Skill/burst buttons are GONE —
+// one trigger = one function.)
+bindHold('btn-swap', () => game.state === 'playing' && game.triggers.quickSwap());
 // Lock-on marker: a spinning gold diamond hovering over the target.
 const lockMarker = new THREE.Mesh(new THREE.OctahedronGeometry(0.3), new THREE.MeshBasicMaterial({ color: 0xffd94d }));
 lockMarker.visible = false; scene.add(lockMarker);
@@ -433,6 +437,25 @@ function refreshTitleMeta() {
   if (bw) bw.style.display = game.loadout.sub.includes('bagworm') ? '' : 'none';
   const sh = document.getElementById('btn-shield');
   if (sh) sh.style.display = game.loadout.sub.includes('shield') ? '' : 'none';
+  // Preset quick-apply (round-12): one tap on the title applies a saved
+  // loadout preset (locked entries drop to null with a notice).
+  const pq = document.getElementById('preset-quick');
+  if (pq && game.save.presets) {
+    pq.innerHTML = game.save.presets.map((pr, i) =>
+      `<button type="button" class="preset-btn" data-i="${i}" ${pr.loadout ? '' : 'disabled'}>${pr.name}${pr.loadout ? '' : '（未保存）'}</button>`).join('');
+    pq.querySelectorAll('.preset-btn').forEach(b => b.addEventListener('click', () => applyPresetQuick(+b.dataset.i)));
+  }
+}
+function applyPresetQuick(i) {
+  const res = applyPreset(game.save, i);
+  const msg = document.getElementById('preset-msg');
+  if (!res) { if (msg) msg.textContent = 'そのプリセットはまだ保存されていません'; return; }
+  game.save.loadout = res.loadout;
+  game.loadout = res.loadout;
+  persistSave(game.save);
+  applyLoadout();
+  if (msg) msg.textContent = `プリセット「${game.save.presets[i].name}」を適用しました` +
+    (res.dropped.length ? `（未解放のため外れたトリガー：${res.dropped.join('、')}）` : '');
 }
 document.querySelectorAll('.stage-btn').forEach(b => b.addEventListener('click', () => {
   const id = b.dataset.stage;
@@ -443,7 +466,7 @@ document.querySelectorAll('.stage-btn').forEach(b => b.addEventListener('click',
 // Loadout editor: tap a slot, then pick from that side's pool. Locked
 // triggers show 🔒 + their condition and cannot be picked; a trigger
 // already set in another slot of the same side is disabled (no dupes).
-let loDraft = null, loSel = null;
+let loDraft = null, loSel = null, loPresetSel = 0;
 const loPanel = document.getElementById('loadout-panel');
 function renderEditor() {
   const err = document.getElementById('lo-error'); if (err) err.textContent = '';
@@ -474,22 +497,51 @@ function renderEditor() {
   }
   const note = document.getElementById('lo-note');
   if (note) {
-    const notes = [];
+    const notes = ['※ グラスホッパーは標準装備です（二段ジャンプは常に使えます）'];
     if (!loDraft.sub.includes('shield')) notes.push('※ シールド未セット：盾ボタンは使えません');
-    if (!loDraft.sub.includes('grasshopper')) notes.push('※ グラスホッパー未セット：二段ジャンプは使えません');
     if (loDraft.sub.includes('senku') && !loDraft.main.includes('kogetsu')) notes.push('※ 旋空は弧月をメインにセットしたときだけ効きます');
     note.textContent = notes.join('\n');
   }
+  // Preset tabs (round-12): the selected preset's name shows in the
+  // name field (unless the user is mid-typing in it).
+  const tabs = document.getElementById('lo-presets');
+  if (tabs && game.save.presets) {
+    tabs.innerHTML = game.save.presets.map((pr, i) =>
+      `<button type="button" class="lo-slot${i === loPresetSel ? ' sel' : ''}" data-i="${i}">${pr.name}${pr.loadout ? '' : '（空）'}</button>`).join('');
+    tabs.querySelectorAll('.lo-slot').forEach(b => b.addEventListener('click', () => { loPresetSel = +b.dataset.i; renderEditor(); }));
+    const nameIn = document.getElementById('lo-preset-name');
+    if (nameIn && document.activeElement !== nameIn) nameIn.value = game.save.presets[loPresetSel].name;
+  }
 }
+document.getElementById('lo-preset-save').addEventListener('click', () => {
+  const msg = document.getElementById('lo-preset-msg');
+  if (!loDraft.main.some(Boolean)) { if (msg) msg.textContent = 'メインに攻撃トリガーを1つ以上セットしてから保存してください'; return; }
+  const nameIn = document.getElementById('lo-preset-name');
+  const name = (nameIn.value || '').trim().slice(0, 12) || ('編成' + (loPresetSel + 1));
+  game.save.presets[loPresetSel] = { name, loadout: sanitizeLoadout(loDraft) };
+  persistSave(game.save);
+  if (msg) msg.textContent = `プリセット「${name}」に現在の編成を保存しました`;
+  renderEditor(); refreshTitleMeta();
+});
+document.getElementById('lo-preset-apply').addEventListener('click', () => {
+  const msg = document.getElementById('lo-preset-msg');
+  const res = applyPreset(game.save, loPresetSel);
+  if (!res) { if (msg) msg.textContent = 'そのプリセットはまだ保存されていません'; return; }
+  loDraft = { main: [...res.loadout.main], sub: [...res.loadout.sub] };
+  loSel = null;
+  if (msg) msg.textContent = `プリセット「${game.save.presets[loPresetSel].name}」を編成に読み込みました` +
+    (res.dropped.length ? `（未解放のため外れたトリガー：${res.dropped.join('、')}）` : '');
+  renderEditor();
+});
 function applyLoadout() {
   game.triggers.setLoadout(game.loadout);
   ui.buildSlots();
-  game.player.canGrasshopper = game.loadout.sub.includes('grasshopper');
   refreshTitleMeta();
 }
 document.getElementById('loadout-btn').addEventListener('click', () => {
   loDraft = { main: [...game.loadout.main], sub: [...game.loadout.sub] };
   loSel = null;
+  const pm = document.getElementById('lo-preset-msg'); if (pm) pm.textContent = '';
   renderEditor();
   loPanel.classList.remove('hidden');
 });
@@ -530,6 +582,7 @@ addEventListener('resize', resize); resize();
 // ---------- loop ----------
 const clock = new THREE.Clock();
 let prevHp = 100;
+let prevAttackHeld = false;
 let fpsAcc = 0, fpsN = 0, qLevel = 0;
 const QSTEPS = [Math.min(devicePixelRatio || 1, 2), 1.5, 1.2, 1];
 function animate() {
@@ -546,6 +599,11 @@ function animate() {
     if (game.graceT > 0) game.graceT -= dt;
     pollKeys();
     if (attackHeld) game.triggers.attack(game.enemies);
+    // Shooter charge release (round-12): the falling edge of the attack
+    // input — from ANY source (touch button, mouse, J key) — fires the
+    // formed cube at its accumulated charge.
+    if (prevAttackHeld && !attackHeld) game.triggers.attackRelease(game.enemies);
+    prevAttackHeld = attackHeld;
     game.triggers.setShield(shieldHeld);
     game.player.update(dt, input, camYaw);
     game.triggers.update(dt, game.enemies);
@@ -568,13 +626,13 @@ function animate() {
     prevHp = game.player.hp;
     ui.update(game);
   }
-  // hint sequence: move -> attack -> skill, then fade away
+  // hint sequence: move -> attack -> trigger switching, then fade away
   if (game.state === 'playing' && !hint.done) {
     hint.t += rawDt;
     const moved = Math.hypot(input.x, input.z) > 0.3 || Math.hypot(game.player.vel.x, game.player.vel.z) > 2;
-    if (hint.step === 0 && moved) { hint.step = 1; ui.setHint('② 敵に近づいて「攻撃」を連打！'); }
-    else if (hint.step === 1 && (game.kills > 0 || game.player.combo >= 3)) { hint.step = 2; ui.setHint('③ 「スキル」も使ってみよう（緑のボタン）'); }
-    else if (hint.step === 2 && game.triggers.skillCd > 0) { hint.done = true; ui.setHint('矢印が次の敵を指しているよ →'); setTimeout(() => ui.setHint(null), 2600); }
+    if (hint.step === 0 && moved) { hint.step = 1; ui.setHint('② 敵に近づいて「攻撃」を連打！（シューターは長押しで大きな弾）'); }
+    else if (hint.step === 1 && (game.kills > 0 || game.player.combo >= 3)) { hint.step = 2; hint.slot0 = game.triggers.current; ui.setHint('③ 「入替」ボタンや下のスロットでトリガーを切り替えよう'); }
+    else if (hint.step === 2 && game.triggers.current !== hint.slot0) { hint.done = true; ui.setHint('矢印が次の敵を指しているよ →'); setTimeout(() => ui.setHint(null), 2600); }
     else if (hint.t > 45) { hint.done = true; ui.setHint(null); }
   }
   // FPS auto quality: step down pixel ratio / shadows if the device struggles
@@ -606,6 +664,7 @@ function animate() {
       lockMarker.rotation.y += rawDt * 3.2;
     }
     game.camYaw = camYaw;
+    game.camPitch = camPitch; // triggers.js aims free shots along the camera (round-12)
     let cx = 0, cz = 0, cy = 0;
     for (const d of [7.2, 5.6, 4.2, 3.0, 2.2]) {
       cx = p.x - Math.sin(camYaw) * Math.cos(camPitch) * d;

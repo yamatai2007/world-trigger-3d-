@@ -1,5 +1,5 @@
-// ui.js — HUD updates, minimap, trigger slots, skill icons, messages, end screens.
-import { defaultLoadout, mainDef } from './save.js?v=11';
+// ui.js — HUD updates, minimap, trigger slots, messages, end screens.
+import { defaultLoadout, mainDef } from './save.js?v=12';
 
 export class UI {
   constructor() {
@@ -10,15 +10,19 @@ export class UI {
     this.score = this.el('score'); this.timer = this.el('timer');
     this.slots = this.el('trigger-slots'); this.bossBar = this.el('boss-bar'); this.bossFill = this.el('boss-fill');
     this.center = this.el('center-msg'); this.vignette = this.el('vignette');
-    this.burstFill = this.el('burst-fill'); this.burstText = this.el('burst-text');
-    this.burstPct = this.el('burst-pct'); // % label on the touch burst button itself (round-6)
-    this.skillIcons = this.el('skill-icons');
     this.minimap = this.el('minimap').getContext('2d');
     this.nav = this.el('nav-marker'); this.navArrow = this.el('nav-arrow'); this.navText = this.el('nav-text');
     this.dmgDir = this.el('dmg-dir'); this.dmgDirTimer = null;
     this.hintEl = this.el('hint');
-    this.buildSlots(); this.buildSkillIcons();
+    this.buildSlots();
     this.msgTimer = null;
+  }
+  // Quick-swap with nowhere to swap to (round-12): a denied blip of
+  // text + a subtle shake of the 入替 button itself.
+  denySwap() {
+    this.centerMsg('入替先がありません', 550);
+    const b = document.getElementById('btn-swap');
+    if (b) { b.classList.remove('shake'); void b.offsetWidth; b.classList.add('shake'); setTimeout(() => b.classList.remove('shake'), 320); }
   }
   buildSlots() {
     // The 4 HUD slots ARE the loadout's MAIN side (round-10): empty
@@ -32,15 +36,6 @@ export class UI {
         : `<div class="slot empty" data-i="${i}"><b>—</b><span class="cost">空き</span></div>`;
     }).join('');
     this.slots.querySelectorAll('.slot').forEach(s => s.addEventListener('pointerdown', e => { e.preventDefault(); window.__game?.triggers.switchTo(+s.dataset.i); }));
-  }
-  buildSkillIcons() {
-    this.skillIcons.innerHTML = `<div class="sk-ico" id="sk-skill">スキル<div class="cd hidden"></div></div><div class="sk-ico burst" id="sk-burst">必殺</div>`;
-    this.skSkillCd = this.skillIcons.querySelector('#sk-skill .cd');
-    this.skBurst = this.skillIcons.querySelector('#sk-burst');
-  }
-  updateSkillIcons(trig) {
-    const cd = Math.max(0, trig.skillCd);
-    if (this.skSkillCd) { this.skSkillCd.classList.toggle('hidden', cd <= 0); this.skSkillCd.textContent = cd > 0 ? cd.toFixed(0) : ''; }
   }
   showHud() { this.hud.classList.remove('hidden'); }
   setHint(text) { if (!this.hintEl) return; if (!text) { this.hintEl.classList.add('hidden'); return; } this.hintEl.textContent = text; this.hintEl.classList.remove('hidden'); }
@@ -104,27 +99,15 @@ export class UI {
     const p = game.player;
     this.hpFill.style.width = (p.hp / p.maxHp * 100) + '%'; this.hpText.textContent = `${Math.ceil(p.hp)} / ${p.maxHp}`;
     this.trionFill.style.width = (p.trion / p.maxTrion * 100) + '%'; this.trionText.textContent = `${Math.floor(p.trion)}`;
-    this.burstFill.style.width = p.burst + '%'; this.burstText.textContent = Math.floor(p.burst) + '%';
-    if (this.burstPct) this.burstPct.textContent = Math.floor(p.burst) + '%';
-    this.skBurst?.classList.toggle('ready', p.burst >= 100);
-    document.getElementById('btn-burst')?.classList.toggle('ready', p.burst >= 100);
     document.getElementById('btn-shield')?.classList.toggle('on', !!p.shielding);
     document.getElementById('btn-lock')?.classList.toggle('on', !!game.lockTarget);
     const bwBtn = document.getElementById('btn-bagworm');
     if (bwBtn) { bwBtn.classList.toggle('on', !!game.bagwormActive); bwBtn.classList.toggle('cd', (game.triggers?.bagwormCd || 0) > 0 && !game.bagwormActive); }
-    // Radial cooldown/gauge sweeps on the touch buttons (round-5): the
-    // skill button's dark wedge shrinks as its cooldown runs out; the
-    // burst button's wedge is the UN-filled part of the burst gauge.
-    const skBtn = document.getElementById('btn-skill');
-    if (skBtn) skBtn.style.setProperty('--cd', Math.max(0, Math.min(1, game.triggers.skillCd / (game.triggers.skillCdMax || 6))).toFixed(3));
-    const buBtn = document.getElementById('btn-burst');
-    if (buBtn) buBtn.style.setProperty('--cd', Math.max(0, 1 - p.burst / 100).toFixed(3));
     this.vignette.classList.toggle('lowhp', p.hp < 30 && game.state === 'playing');
     this.comboEl.classList.toggle('hidden', p.combo < 2); this.comboCount.textContent = p.combo;
     this.score.textContent = game.score;
     const s = Math.floor(game.elapsed); this.timer.textContent = `${String(s / 60 | 0).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
     this.slots.querySelectorAll('.slot').forEach((s, i) => s.classList.toggle('active', i === game.triggers.current));
-    this.updateSkillIcons(game.triggers);
     const waveNote = game.waveTotal > 1 ? `（WAVE ${Math.min((game.waveIndex || 0) + 1, game.waveTotal)} / ${game.waveTotal}）` : '';
     this.objective.innerHTML = game.graceT > 0
       ? `⚠ 敵が接近中… あと <b>${Math.ceil(game.graceT)}</b> 秒は安全`
