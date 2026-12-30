@@ -1,18 +1,24 @@
 // main.js — game glue: renderer/camera, input (PC + touch, any orientation),
 // mission phases, hostile projectiles, bail out, hitstop/slow-mo timescale.
 import * as THREE from 'three';
-import { buildWorld, BOSS_POS, groundHeightAt, collidesAt, camBlockedAt } from './world.js?v=12';
-import { Player } from './player.js?v=12';
-import { TriggerSystem } from './triggers.js?v=12';
-import { spawnWave, spawnBoss, setHitboxDebug, PLAYER_HURT_R, PLAYER_HURT_H } from './enemies.js?v=12';
-import { Effects } from './effects.js?v=12';
-import { UI } from './ui.js?v=12';
-import { audio } from './audio.js?v=12';
-import { loadSave, persistSave, applyMissionResult, stageDef, isStageUnlocked, rankFor, nextRank, isUnlocked, applyPreset, sanitizeLoadout, MAIN_TRIGGERS, SUB_TRIGGERS } from './save.js?v=12';
-import { loadModels } from './models.js?v=12';
+import { buildWorld, BOSS_POS, groundHeightAt, collidesAt, camBlockedAt } from './world.js?v=13';
+import { Player } from './player.js?v=13';
+import { TriggerSystem } from './triggers.js?v=13';
+import { spawnWave, spawnBoss, setHitboxDebug, PLAYER_HURT_R, PLAYER_HURT_H } from './enemies.js?v=13';
+import { Effects } from './effects.js?v=13';
+import { UI } from './ui.js?v=13';
+import { audio } from './audio.js?v=13';
+import { loadSave, persistSave, applyMissionResult, stageDef, isStageUnlocked, rankFor, nextRank, isUnlocked, applyPreset, sanitizeLoadout, MAIN_TRIGGERS, SUB_TRIGGERS } from './save.js?v=13';
+import { loadModels, getModelStatus } from './models.js?v=13';
 
 const canvas = document.getElementById('game-canvas');
-const quality = () => (document.querySelector('input[name="quality"]:checked')?.value || 'high');
+// Round-13 quality setting: 自動 / 高 / 低， persisted in localStorage
+// ('wt3d_quality', default auto). The title radios mirror the stored
+// value; changing them saves + applies immediately.
+const QKEY = 'wt3d_quality';
+let qualityMode = 'auto';
+try { const s = localStorage.getItem(QKEY); if (s === 'auto' || s === 'high' || s === 'low') qualityMode = s; } catch {}
+const quality = () => qualityMode;
 let renderer;
 try {
   renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -129,27 +135,71 @@ game.loadout = game.save.loadout;
 game.stage = stageDef(game.selectedStage);
 
 let world, effects, ui;
+// Dynamic-resolution state (auto mode only): pixel-ratio steps from
+// the device's best down to 1. Steps change at most every 2s; stepping
+// back up additionally needs 4s of sustained >57fps (hysteresis, so
+// the ratio never oscillates frame to frame).
+const PR_STEPS = [Math.min(devicePixelRatio || 1, 2), 1.5, 1.25, 1];
+let prLevel = 0, prLastStep = 0, prUpTime = 0, emaFps = 60, displayFps = 60;
+function applyQuality() {
+  const sun = world?.userData?.sun;
+  if (qualityMode === 'high') {
+    renderer.setPixelRatio(PR_STEPS[0]);
+    if (sun) sun.castShadow = true;
+    effects?.setParticleScale(1);
+  } else if (qualityMode === 'low') {
+    renderer.setPixelRatio(1);
+    if (sun) sun.castShadow = false;
+    effects?.setParticleScale(0.5);
+  } else { // auto: restore the top step; the loop below adapts from there
+    prLevel = 0; prLastStep = perfNow(); prUpTime = 0;
+    renderer.setPixelRatio(PR_STEPS[0]);
+    if (sun) sun.castShadow = true;
+    effects?.setParticleScale(1);
+  }
+}
 function initWorld() {
   const q = quality();
   renderer.toneMapping = THREE.ACESFilmicToneMapping; // richer late-afternoon color
   renderer.toneMappingExposure = 1.12;
-  renderer.setPixelRatio(q === 'high' ? Math.min(devicePixelRatio, 2) : 1);
-  renderer.shadowMap.enabled = q === 'high';
-  world = buildWorld(scene, q);
+  renderer.setPixelRatio(q === 'low' ? 1 : PR_STEPS[0]); // pixel ratio capped at min(dpr, 2)
+  renderer.shadowMap.enabled = q !== 'low';
+  world = buildWorld(scene, q === 'low' ? 'low' : 'high');
   effects = new Effects(scene); game.effects = effects;
   game.player = new Player(scene, effects);
   ui = new UI(); game.ui = ui;
   game.triggers = new TriggerSystem(scene, game.player, effects, game);
+  applyQuality();
 }
 initWorld();
+// Quality radios: reflect the stored mode, persist + apply on change.
+document.querySelectorAll('input[name="quality"]').forEach(r => {
+  r.checked = r.value === qualityMode;
+  r.addEventListener('change', () => {
+    if (!r.checked) return;
+    qualityMode = r.value;
+    try { localStorage.setItem(QKEY, qualityMode); } catch {}
+    applyQuality();
+  });
+});
 
 // Round-11 GLB models (Blender, assets/*.glb): load in the background.
 // When the player model lands, swap it in and re-mount the weapons on
 // the new rig; enemies check the registry at spawn time. Any failure
 // keeps the procedural models — boot never waits on this.
+function refreshModelStatus() {
+  const el = document.getElementById('model-status');
+  if (!el) return;
+  const s = getModelStatus();
+  el.textContent = s === 'glb' ? 'モデル: 新型（Blenderモデル）'
+    : s === 'partial' ? 'モデル: 新型（一部旧型）'
+    : s === 'fallback' ? 'モデル: 旧型（読込失敗）'
+    : 'モデル: 読込中…';
+}
+refreshModelStatus();
 loadModels()
-  .then(() => { if (game.player && game.player.swapToGLB() && game.triggers) game.triggers.buildWeaponMeshes(); })
-  .catch(() => {});
+  .then(() => { refreshModelStatus(); if (game.player && game.player.swapToGLB() && game.triggers) game.triggers.buildWeaponMeshes(); })
+  .catch(() => refreshModelStatus());
 
 // ---------- input ----------
 const input = { x: 0, z: 0, sprint: false };
@@ -220,13 +270,30 @@ document.addEventListener('contextmenu', e => { if (game.state === 'playing') e.
 document.addEventListener('dblclick', e => e.preventDefault());
 document.addEventListener('gesturestart', e => e.preventDefault());
 function perfNow() { return performance.now() / 1000; }
+// Round-13 leak fix: enemy shots create a fresh geometry + material
+// per shot (enemyShoot) — release them on removal, don't just detach.
+function disposeHostile(h) { scene.remove(h.mesh); h.mesh.geometry.dispose(); h.mesh.material.dispose(); }
 
 // ---- dynamic-origin joystick: appears where the left thumb lands ----
 const joy = { x: 0, z: 0, tx: 0, tz: 0, sprint: false };
 const joyZone = document.getElementById('joy-zone'), joyBase = document.getElementById('joy-base'), joyKnob = document.getElementById('joy-knob');
 let joyId = null, joyCX = 0, joyCY = 0;
 const JOY_R = 62, JOY_DEAD = 0.16;
+// Round-13: belt-and-braces for the switching fix — a touch that begins
+// on a trigger slot must never start the joystick, even if layering
+// changes again. (With the z-index fix the slot receives the event
+// first; this rect check makes the intent explicit and testable.)
+function slotAtPoint(x, y) {
+  const wrap = document.getElementById('trigger-slots');
+  if (!wrap || wrap.offsetParent === null) return false;
+  for (const s of wrap.children) {
+    const r = s.getBoundingClientRect();
+    if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return true;
+  }
+  return false;
+}
 joyZone.addEventListener('pointerdown', e => {
+  if (slotAtPoint(e.clientX, e.clientY)) return;
   if (joyId !== null) return;
   joyId = e.pointerId; joyCX = e.clientX; joyCY = e.clientY;
   joyBase.style.left = joyCX + 'px'; joyBase.style.top = joyCY + 'px';
@@ -339,9 +406,9 @@ startBtn.addEventListener('click', startGame);
 // error it falls back to the title screen with `started` reset.
 document.getElementById('retry-btn').addEventListener('click', () => {
   try {
-    for (const e of game.enemies) scene.remove(e.group);
+    for (const e of game.enemies) e.dispose();
     game.enemies = []; game.boss = null;
-    for (const h of game.hostile) scene.remove(h.mesh);
+    for (const h of game.hostile) disposeHostile(h);
     game.hostile = [];
     game.triggers.clearField();
     game.score = 0; game.kills = 0; game.elapsed = 0; game.damageTaken = 0; game.phase = 'soldiers';
@@ -368,7 +435,7 @@ const pausePanel = document.getElementById('pause-panel');
 // from the removed always-visible 脱出 button.
 function togglePause() {
   try {
-    if (game.state === 'playing') { game.state = 'paused'; pauseBtn.textContent = '▶'; pausePanel.classList.remove('hidden'); }
+    if (game.state === 'playing') { game.state = 'paused'; pauseBtn.textContent = '▶'; pausePanel.classList.remove('hidden'); updatePauseFps(); }
     else if (game.state === 'paused') { game.state = 'playing'; pauseBtn.textContent = '⏸'; pausePanel.classList.add('hidden'); ui.centerMsg('再開！', 600); }
   } catch (e) { console.error('togglePause failed:', e); } // state/text are set before any UI call, so no dead state
 }
@@ -390,9 +457,9 @@ document.getElementById('pause-bail-btn').addEventListener('click', () => {
 // previously offered only 再出撃. The main HUD gains no new buttons.
 function backToTitle() {
   game.settleMission(false);
-  for (const e of game.enemies) scene.remove(e.group);
+  for (const e of game.enemies) e.dispose();
   game.enemies = []; game.boss = null; game.bossesAlive = 0;
-  for (const h of game.hostile) scene.remove(h.mesh);
+  for (const h of game.hostile) disposeHostile(h);
   game.hostile = [];
   game.triggers.clearField();
   game.score = 0; game.kills = 0; game.elapsed = 0; game.damageTaken = 0; game.phase = 'soldiers';
@@ -583,8 +650,15 @@ addEventListener('resize', resize); resize();
 const clock = new THREE.Clock();
 let prevHp = 100;
 let prevAttackHeld = false;
-let fpsAcc = 0, fpsN = 0, qLevel = 0;
-const QSTEPS = [Math.min(devicePixelRatio || 1, 2), 1.5, 1.2, 1];
+let fpsAcc = 0;
+// FPS readout lives ONLY in the pause panel (round-13) — the user's
+// own perf check without HUD clutter.
+function updatePauseFps() {
+  const el = document.getElementById('pause-fps');
+  if (!el || pausePanel.classList.contains('hidden')) return;
+  const modeLabel = qualityMode === 'auto' ? `自動（解像度 x${PR_STEPS[prLevel]}）` : qualityMode === 'high' ? '高' : '低';
+  el.textContent = `FPS: ${displayFps} / 画質: ${modeLabel}`;
+}
 function animate() {
   requestAnimationFrame(animate);
   const rawDt = Math.min(clock.getDelta(), 0.1); // 0.1 clamp: Node sim verified AI/physics/projectiles stay stable at dt=0.1, and slow devices dilate half as much as with 0.05
@@ -620,7 +694,7 @@ function animate() {
       // <= PLAYER_HURT_R + projR(0.25) — was a 1.0 sphere around one point.
       const pp = game.player.pos, hp = h.mesh.position;
       if (Math.hypot(hp.x - pp.x, hp.z - pp.z) < PLAYER_HURT_R + 0.25 && hp.y > pp.y + 0.3 - 0.25 && hp.y < pp.y + PLAYER_HURT_H + 0.25) { game.player.takeDamage(h.dmg, h.mesh.position, game); h.life = 0; }
-      if (h.life <= 0) { scene.remove(h.mesh); game.hostile.splice(i, 1); }
+      if (h.life <= 0) { disposeHostile(h); game.hostile.splice(i, 1); }
     }
     if (game.player.hp < prevHp) game.damageTaken += prevHp - game.player.hp;
     prevHp = game.player.hp;
@@ -635,14 +709,30 @@ function animate() {
     else if (hint.step === 2 && game.triggers.current !== hint.slot0) { hint.done = true; ui.setHint('矢印が次の敵を指しているよ →'); setTimeout(() => ui.setHint(null), 2600); }
     else if (hint.t > 45) { hint.done = true; ui.setHint(null); }
   }
-  // FPS auto quality: step down pixel ratio / shadows if the device struggles
-  fpsAcc += rawDt; fpsN++;
-  if (fpsAcc >= 2.5) {
-    const fps = fpsN / fpsAcc; fpsAcc = 0; fpsN = 0;
-    if (game.state === 'playing' && fps < 38 && qLevel < QSTEPS.length - 1) {
-      qLevel++; renderer.setPixelRatio(QSTEPS[qLevel]);
-      if (qLevel >= QSTEPS.length - 1) renderer.shadowMap.enabled = false;
-      ui.centerMsg('画質を自動調整しました', 900);
+  // FPS tracking + dynamic resolution (round-13, auto mode only).
+  // EMA over frame times; steps at most every 2s; down when sustained
+  // <45fps, up only after 4s sustained >57fps (hysteresis). The lowest
+  // step also drops shadows and halves effect particle counts. Fixed
+  // 高/低 modes never move. Gameplay timing is untouched — only the
+  // renderer's pixel ratio / shadow toggle change.
+  if (rawDt > 0) emaFps += ((1 / rawDt) - emaFps) * 0.05;
+  fpsAcc += rawDt;
+  if (fpsAcc >= 0.5) { displayFps = Math.round(emaFps); fpsAcc = 0; updatePauseFps(); }
+  if (qualityMode === 'auto' && game.state === 'playing') {
+    const now = perfNow();
+    if (emaFps > 57) prUpTime += rawDt; else prUpTime = 0;
+    if (now - prLastStep >= 2) {
+      if (emaFps < 45 && prLevel < PR_STEPS.length - 1) {
+        prLevel++; prLastStep = now; prUpTime = 0;
+        renderer.setPixelRatio(PR_STEPS[prLevel]);
+        if (prLevel >= PR_STEPS.length - 1) { if (world?.userData?.sun) world.userData.sun.castShadow = false; effects.setParticleScale(0.5); }
+        ui.centerMsg('画質を自動調整しました', 900);
+      } else if (emaFps > 57 && prUpTime >= 4 && prLevel > 0) {
+        prLevel--; prLastStep = now; prUpTime = 0;
+        renderer.setPixelRatio(PR_STEPS[prLevel]);
+        if (world?.userData?.sun) world.userData.sun.castShadow = true;
+        if (prLevel < PR_STEPS.length - 1) effects.setParticleScale(1);
+      }
     }
   }
   effects.update(rawDt);

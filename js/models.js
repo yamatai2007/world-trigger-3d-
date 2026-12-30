@@ -19,6 +19,13 @@ const FILES = {
 };
 const registry = {};
 let promise = null;
+// Round-13 diagnostic: which model set is on screen. 'loading' until
+// loadModels() settles, then 'glb' (all five Blender models), 'partial'
+// (some loaded — the rest fell back per character), or 'fallback'
+// (none loaded: fully procedural). Shown on the title screen so the
+// user can tell at a glance whether the new models actually arrived.
+let status = 'loading';
+export function getModelStatus() { return status; }
 
 // Synchronous accessor used by Player/Enemy construction. Returns the
 // loaded gltf scene (callers clone it) or null when unavailable.
@@ -38,6 +45,8 @@ export function loadModels() {
         } catch (e) { /* per-file fallback: procedural model stays */ }
       }));
     } catch (e) { /* loader unavailable: procedural models everywhere */ }
+    const n = Object.keys(registry).length, total = Object.keys(FILES).length;
+    status = n >= total ? 'glb' : n === 0 ? 'fallback' : 'partial';
     return registry;
   })();
   return promise;

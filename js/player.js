@@ -2,9 +2,9 @@
 // parts are pivot groups animated in code: idle / run / dash lean / jump / attack poses.
 // Toon Lambert materials + BackSide outline shells on main parts.
 import * as THREE from 'three';
-import { groundHeightAt, collidesAt, WORLD_SIZE } from './world.js?v=12';
-import { audio } from './audio.js?v=12';
-import { getModel } from './models.js?v=12';
+import { groundHeightAt, collidesAt, WORLD_SIZE } from './world.js?v=13';
+import { audio } from './audio.js?v=13';
+import { getModel } from './models.js?v=13';
 
 // Player hurtbox (round-9): ONE consistent cylinder used by every
 // enemy-side damage test (enemy melee strikes, Ilgar bombs, hostile
@@ -265,10 +265,10 @@ export class Player {
     this.grassPads.push({ m: pad, life: 0.38, maxLife: 0.38 });
   }
   tryGrasshopper() {
-    // Standard equipment (round-12): no loadout gate — the pad boost is
-    // always available, exactly like the double jump below.
-    if (this.grassCd > 0 || !this.spendTrion(6)) return;
-    this.grassCd = 1.6; this.vel.y = 13.5; this.jumps = 1; this.onGround = false;
+    // Standard equipment (round-12) and UNLIMITED (round-13, user's
+    // call): no loadout gate, NO Trion cost, NO cooldown — the pad
+    // boost is always available, exactly like the double jump below.
+    this.vel.y = 13.5; this.jumps = 1; this.onGround = false;
     this.spawnGrassPad(1);
     this.effects.ring(this.pos, 0x53d9ff, 1.6); audio.jump();
   }
@@ -298,6 +298,9 @@ export class Player {
       const ax = p.x + wx * 0.55, az = p.z + wz * 0.55;
       if (collidesAt(ax, az, p.y + 0.25) && groundHeightAt(ax, az, 1e5) > p.y + 1.0) {
         this.climbing = true; this.climbDir = { x: wx, z: wz };
+        // Wall contact refreshes the air jump (round-13): touching a
+        // wall gives the double jump back, like landing does.
+        this.jumps = Math.min(this.jumps, 1);
       }
     }
     if (this.climbing) {

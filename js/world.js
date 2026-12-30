@@ -55,8 +55,13 @@ export function buildWorld(scene, quality) {
   }
   const sun = new THREE.DirectionalLight(0xffc182, 1.75); // longer, warmer directional tint
   sun.position.set(60, 90, 35);
-  if (quality === 'high') { sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.camera.left = -110; sun.shadow.camera.right = 110; sun.shadow.camera.top = 110; sun.shadow.camera.bottom = -110; sun.shadow.camera.far = 260; sun.shadow.bias = -0.0006; }
+  // Round-13 perf: shadow map 2048 -> 1024 and the static frustum
+  // tightened from +/-110 to the town core (+/-80, far 240) — crisper
+  // texel density where the fighting actually happens, half the
+  // shadow-render cost. main.js toggles sun.castShadow per quality.
+  if (quality === 'high') { sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024); sun.shadow.camera.left = -80; sun.shadow.camera.right = 80; sun.shadow.camera.top = 80; sun.shadow.camera.bottom = -80; sun.shadow.camera.far = 240; sun.shadow.bias = -0.0006; }
   scene.add(sun); scene.add(new THREE.HemisphereLight(0xffd2a0, 0x4a4038, 0.7));
+  world.userData.sun = sun;
   // Sun disc + clouds (fake sky interest)
   const sunDisc = new THREE.Mesh(new THREE.CircleGeometry(11, 24), new THREE.MeshBasicMaterial({ color: 0xffe9b8, fog: false }));
   sunDisc.position.set(150, 150, 90); sunDisc.lookAt(0, 0, 0); world.add(sunDisc);

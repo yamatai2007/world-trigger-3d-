@@ -3,6 +3,10 @@ import * as THREE from 'three';
 
 const CUBE_GEO = new THREE.BoxGeometry(0.22, 0.22, 0.22);
 const MAX_PARTICLES = 900;
+// Round-13: the instanced cubes were capped, but rings / streaks /
+// ghosts / damage-number DOM nodes were not — long fights accumulated
+// them. Hard caps now; the oldest entry is disposed to make room.
+const MAX_RINGS = 42, MAX_STREAKS = 60, MAX_GHOSTS = 10, MAX_DMG_NODES = 24;
 
 export class Effects {
   constructor(scene) {
@@ -22,8 +26,15 @@ export class Effects {
     this.layer = document.getElementById('damage-layer');
     this.rings = [];
     this.streaks = []; // speed lines (round-9): thin stretched boxes, own list
+    this.particleScale = 1; // quality manager (main.js): 0.5 at the lowest step
+  }
+  setParticleScale(s) { this.particleScale = s; }
+  pushRing(entry) {
+    if (this.rings.length >= MAX_RINGS) { const old = this.rings.shift(); this.scene.remove(old.m); old.m.geometry.dispose(); old.m.material.dispose(); }
+    this.rings.push(entry);
   }
   burst(pos, color = 0x9fe8ff, count = 16, speed = 5, life = 0.7, gravity = -9) {
+    count = Math.max(1, Math.round(count * this.particleScale));
     for (let i = 0; i < count; i++) {
       if (this.active.length >= MAX_PARTICLES) break;
       const v = new THREE.Vector3((Math.random() - .5), Math.random() * .9, (Math.random() - .5)).normalize().multiplyScalar(speed * (0.4 + Math.random() * 0.8));
@@ -34,6 +45,7 @@ export class Effects {
   // Big, fast glowing cube shards for hit impacts (round-5 hit feel):
   // larger instances than burst() so a hit reads as solid Trion chunks.
   shards(pos, color = 0xffffff, count = 5, speed = 5.5) {
+    count = Math.max(1, Math.round(count * this.particleScale));
     for (let i = 0; i < count; i++) {
       if (this.active.length >= MAX_PARTICLES) break;
       const v = new THREE.Vector3((Math.random() - .5), Math.random() * .85, (Math.random() - .5)).normalize().multiplyScalar(speed * (0.5 + Math.random() * 0.7));
@@ -43,6 +55,7 @@ export class Effects {
   // Trion-cube dissolve for enemy deaths: chunky cubes that pop outward
   // and drift up briefly before fading — the "body was made of cubes" look.
   cubeDissolve(pos, color = 0xffcf3f, count = 12) {
+    count = Math.max(1, Math.round(count * this.particleScale));
     for (let i = 0; i < count; i++) {
       if (this.active.length >= MAX_PARTICLES) break;
       const v = new THREE.Vector3((Math.random() - .5), Math.random() * .95, (Math.random() - .5)).normalize().multiplyScalar(2.1 + Math.random() * 2.6);
@@ -60,7 +73,7 @@ export class Effects {
   ring(pos, color = 0x9fe8ff, maxR = 3) {
     const m = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 40), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, side: THREE.DoubleSide }));
     m.position.copy(pos); m.position.y = Math.max(0.06, pos.y); m.rotation.x = -Math.PI / 2;
-    this.scene.add(m); this.rings.push({ m, r: 0.3, maxR, life: 0.4 });
+    this.scene.add(m); this.pushRing({ m, r: 0.3, maxR, life: 0.4 });
   }
   // opts (round-9): linger = lifetime multiplier (Kogetsu's golden trail
   // hangs ~0.15s+), thin = tube-radius scale (Scorpion's arcs are much
@@ -70,13 +83,13 @@ export class Effects {
     const geo = new THREE.TorusGeometry(range * 0.62, 0.15 * thin, 6, 24, Math.PI * 0.95);
     const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95 }));
     m.position.copy(pos); m.lookAt(pos.clone().add(dir)); m.rotateX(Math.PI / 2.4);
-    this.scene.add(m); this.rings.push({ m, r: 1, maxR: 1.35, life: 0.18 * linger, fadeOnly: true });
+    this.scene.add(m); this.pushRing({ m, r: 1, maxR: 1.35, life: 0.18 * linger, fadeOnly: true });
     const glow = new THREE.Mesh(new THREE.TorusGeometry(range * 0.66, 0.4 * thin, 6, 24, Math.PI * 0.95), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.45 }));
     glow.position.copy(pos); glow.lookAt(pos.clone().add(dir)); glow.rotateX(Math.PI / 2.4);
-    this.scene.add(glow); this.rings.push({ m: glow, r: 1, maxR: 1.4, life: 0.22 * linger, fadeOnly: true });
+    this.scene.add(glow); this.pushRing({ m: glow, r: 1, maxR: 1.4, life: 0.22 * linger, fadeOnly: true });
     const core = new THREE.Mesh(new THREE.TorusGeometry(range * 0.6, 0.05 * thin, 6, 24, Math.PI * 0.95), new THREE.MeshBasicMaterial({ color: opts.core || 0xffffff, transparent: true, opacity: 1 }));
     core.position.copy(pos); core.lookAt(pos.clone().add(dir)); core.rotateX(Math.PI / 2.4);
-    this.scene.add(core); this.rings.push({ m: core, r: 1, maxR: 1.3, life: 0.13 * linger, fadeOnly: true });
+    this.scene.add(core); this.pushRing({ m: core, r: 1, maxR: 1.3, life: 0.13 * linger, fadeOnly: true });
     const impact = pos.clone().add(dir.clone().multiplyScalar(range * 0.6));
     this.burst(impact, color, 10, 3, 0.35, 0);
     this.shards(impact, color, 5, 6); // bright cube shards kicked off the cut
@@ -88,6 +101,7 @@ export class Effects {
     const fwd = dir.clone(); fwd.y = 0; if (fwd.lengthSq() < 0.01) fwd.set(0, 0, 1); fwd.normalize();
     const side = new THREE.Vector3(-fwd.z, 0, fwd.x);
     for (let i = 0; i < count; i++) {
+      if (this.streaks.length >= MAX_STREAKS) { const old = this.streaks.shift(); this.scene.remove(old.m); old.m.geometry.dispose(); old.m.material.dispose(); }
       const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9 }));
       m.position.copy(pos).addScaledVector(side, (Math.random() - .5) * 1.5); m.position.y += (Math.random() - .5) * 0.5;
       m.lookAt(m.position.clone().add(fwd));
@@ -96,6 +110,7 @@ export class Effects {
   }
   damageNumber(worldPos, amount, camera, kind = '') {
     if (!this.layer) return;
+    if (this.layer.children && this.layer.children.length >= MAX_DMG_NODES) this.layer.children[0].remove(); // cap live DOM nodes
     const v = worldPos.clone().project(camera);
     if (v.z > 1) return;
     const el = document.createElement('div');
@@ -115,6 +130,7 @@ export class Effects {
         ghost.add(m);
       }
     });
+    if (this.ghosts.length >= MAX_GHOSTS) { const old = this.ghosts.shift(); this.scene.remove(old.g); old.g.traverse(o => { if (o.isMesh) o.material.dispose(); }); }
     this.scene.add(ghost); this.ghosts.push({ g: ghost, life: 0.32 });
   }
   flash(opacity = 0.75) { if (this.flashEl) { this.flashEl.style.transition = 'none'; this.flashEl.style.opacity = opacity; requestAnimationFrame(() => { this.flashEl.style.transition = 'opacity .45s'; this.flashEl.style.opacity = 0; }); } }
@@ -166,7 +182,7 @@ export class Effects {
     for (let i = this.ghosts.length - 1; i >= 0; i--) {
       const gh = this.ghosts[i]; gh.life -= dt;
       gh.g.traverse(o => { if (o.isMesh) o.material.opacity = Math.max(0, gh.life); });
-      if (gh.life <= 0) { this.scene.remove(gh.g); this.ghosts.splice(i, 1); }
+      if (gh.life <= 0) { this.scene.remove(gh.g); gh.g.traverse(o => { if (o.isMesh) o.material.dispose(); }); this.ghosts.splice(i, 1); } // ghost materials are per-ghost; geometries are borrowed from the source group and stay
     }
   }
 }

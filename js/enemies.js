@@ -1,9 +1,9 @@
 // enemies.js — Procedural Trion soldiers with distinct silhouettes + AI.
 // Marmod (burrow melee) / Bamster (charge) / Ilgar (flying bomber) / Rabbit (boss).
 import * as THREE from 'three';
-import { audio } from './audio.js?v=12';
-import { groundHeightAt, getColliders } from './world.js?v=12';
-import { getModel } from './models.js?v=12';
+import { audio } from './audio.js?v=13';
+import { groundHeightAt, getColliders } from './world.js?v=13';
+import { getModel } from './models.js?v=13';
 
 // Player hurtbox (round-9): ONE consistent cylinder for every enemy-side
 // damage test — radius 0.55, height 1.7 (see player.js PLAYER_HURT_R/H).
@@ -209,6 +209,7 @@ export class Enemy {
     });
     this.animParts = {};
     this.rigRoot = clone;
+    this.usedGLB = true; // dispose() keeps the shared GLB geometry (see there)
     this.group.add(clone);
     return true;
   }
@@ -288,7 +289,29 @@ export class Enemy {
     game.effects.buzz(20, true); // kill confirmation tap
     audio.shatter(); if (this.isBoss) audio.explosion();
     game.onEnemyKilled(this);
-    this.scene.remove(this.group);
+    this.dispose();
+  }
+  // Round-13 leak fix: die() used to only remove the group, so every
+  // death leaked the per-enemy materials (procedural M() materials,
+  // rim ShaderMaterials, GLB material clones) plus the HP sprite's
+  // canvas texture — a long mission accumulated them all. dispose()
+  // releases them. GLB GEOMETRY is shared with the models.js registry
+  // (Object3D.clone shares it) and is deliberately NOT disposed;
+  // material.dispose() never disposes textures, so registry textures
+  // are safe too — only the HP sprite's own canvas map is released.
+  dispose() {
+    if (this.disposed) return; this.disposed = true;
+    if (this.group.parent) this.group.parent.remove(this.group);
+    this.group.traverse(o => {
+      if (!o.isMesh && !o.isSprite) return;
+      if (!this.usedGLB && o.geometry) o.geometry.dispose();
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      for (const mt of mats) {
+        if (!mt) continue;
+        if (o === this.hpSprite && mt.map) mt.map.dispose();
+        if (mt.dispose) mt.dispose();
+      }
+    });
   }
   update(dt, game) {
     if (!this.alive) return;

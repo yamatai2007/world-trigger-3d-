@@ -13,8 +13,8 @@
 // Meteor explosive), blade combos resolved here. All damage uses the
 // round-9 hurtbox tests.
 import * as THREE from 'three';
-import { audio } from './audio.js?v=12';
-import { MAIN_TRIGGERS, defaultLoadout, mainDef } from './save.js?v=12';
+import { audio } from './audio.js?v=13';
+import { MAIN_TRIGGERS, defaultLoadout, mainDef } from './save.js?v=13';
 
 // Back-compat export: the main-pool catalog (ui.js used to import this).
 export const TRIGGERS = MAIN_TRIGGERS;
@@ -438,8 +438,23 @@ export class TriggerSystem {
       this.shieldWall.material.opacity = 0.38 + Math.sin(performance.now() / 90) * 0.1;
     }
   }
+  // Round-13 leak fix: projectile meshes/geometries/materials are
+  // created per shot (spawnCube / spawnSlashWave) — removing them from
+  // the scene without disposing leaked GPU resources every volley.
+  disposeProjectile(pr) {
+    for (const root of [pr.mesh, pr.glowMesh]) {
+      if (!root) continue;
+      this.scene.remove(root);
+      root.traverse(o => {
+        if (!o.isMesh) return;
+        if (o.geometry) o.geometry.dispose();
+        const ms = Array.isArray(o.material) ? o.material : [o.material];
+        for (const m of ms) if (m && m.dispose) m.dispose();
+      });
+    }
+  }
   clearField() { // used by direct retry: remove all live projectiles/melees and reset state
-    for (const pr of this.projectiles) { this.scene.remove(pr.mesh); if (pr.glowMesh) this.scene.remove(pr.glowMesh); }
+    for (const pr of this.projectiles) this.disposeProjectile(pr);
     this.projectiles = []; this.melees = [];
     this.atkCd = 0; this.comboStage = 0; this.comboWindow = 0;
     this.cancelCharge();
@@ -478,7 +493,7 @@ export class TriggerSystem {
       if (pr.life <= 0 || pr.mesh.position.y < 0) {
         // Meteor detonates wherever its flight ends (ground burst / fuse).
         if (pr.aoe) { const bp = pr.mesh.position.clone(); bp.y = Math.max(bp.y, 0.4); this.explodeAoE(bp, pr.aoe, pr.dmg, enemies); }
-        this.scene.remove(pr.mesh); if (pr.glowMesh) this.scene.remove(pr.glowMesh); this.projectiles.splice(i, 1); continue;
+        this.disposeProjectile(pr); this.projectiles.splice(i, 1); continue;
       }
       // Homing (Hound): steer toward the target; if it died mid-flight,
       // re-acquire the nearest living enemy so the volley isn't wasted.
@@ -509,16 +524,16 @@ export class TriggerSystem {
         const py = pr.mesh.position.y, eBase = e.pos.y + e.hurtBaseY - 0.3, eTop = eBase + e.hurtH + 0.6;
         if (py < eBase || py > eTop) continue;
         // Meteor: contact = detonation (the AoE pass does the damage).
-        if (pr.aoe) { this.explodeAoE(pr.mesh.position.clone(), pr.aoe, pr.dmg, enemies); this.scene.remove(pr.mesh); this.projectiles.splice(i, 1); break; }
+        if (pr.aoe) { this.explodeAoE(pr.mesh.position.clone(), pr.aoe, pr.dmg, enemies); this.disposeProjectile(pr); this.projectiles.splice(i, 1); break; }
         // Asteroid carrier (dmg 0, split pending): on CONTACT it bursts
         // into its fan right there — previously the generic hit test
         // consumed it for 0 damage, so a point-blank enemy (inside the
         // split distance) made every volley silently vanish.
-        if (pr.split) { this.splitCarrier(pr); this.scene.remove(pr.mesh); if (pr.glowMesh) this.scene.remove(pr.glowMesh); this.projectiles.splice(i, 1); break; }
+        if (pr.split) { this.splitCarrier(pr); this.disposeProjectile(pr); this.projectiles.splice(i, 1); break; }
         e.takeDamage(pr.dmg, pr.vel.clone().normalize(), this.game, pr.wave ? 8 : 4);
         this.effects.burst(pr.mesh.position, 0xcdf3ff, 5, 2.5, 0.3, 0); // small cube burst on impact
         if (pr.wave) { pr.hitSet.add(e.id); continue; } // waves pierce; cubes are consumed
-        this.scene.remove(pr.mesh); this.projectiles.splice(i, 1); break;
+        this.disposeProjectile(pr); this.projectiles.splice(i, 1); break;
       }
     }
     // Raygust Thruster (round-9): dashing with Raygust equipped vents a
