@@ -5,17 +5,17 @@
 // button on returning players' devices. Strategy now:
 //  - HTML / JS / CSS: NETWORK-FIRST (fresh code whenever online, cache
 //    only as an offline fallback), so a deployed build is picked up
-//    whole, never mixed. Module URLs also carry ?v=9 (see index.html /
+//    whole, never mixed. Module URLs also carry ?v=10 (see index.html /
 //    js imports), so even a cached entry can never pair a v7 page with
 //    pre-v7 modules.
 //  - vendor/ and icons (immutable, versioned by the ?v= / file name):
 //    cache-first for speed and full offline play.
-const CACHE = 'trigger-on-v9';
+const CACHE = 'trigger-on-v10';
 const ASSETS = [
   './', './index.html', './manifest.webmanifest',
   './css/style.css',
   './js/main.js', './js/player.js', './js/triggers.js', './js/enemies.js',
-  './js/world.js', './js/effects.js', './js/audio.js', './js/ui.js',
+  './js/world.js', './js/effects.js', './js/audio.js', './js/ui.js', './js/save.js',
   './vendor/three.module.js',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png',
   './icons/apple-touch-icon.png', './icons/icon.svg'

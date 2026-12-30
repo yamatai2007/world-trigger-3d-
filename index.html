@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>TRIGGER ON — 三門市防衛ミッション | World Trigger Fan Game</title>
-<link rel="stylesheet" href="css/style.css?v=9">
+<link rel="stylesheet" href="css/style.css?v=10">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#05101c">
 <meta name="mobile-web-app-capable" content="yes">
@@ -14,7 +14,7 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
 <script type="importmap">
-{ "imports": { "three": "./vendor/three.module.js?v=9" } }
+{ "imports": { "three": "./vendor/three.module.js?v=10" } }
 </script>
 </head>
 <body>
@@ -65,6 +65,7 @@
     <div id="touch-secondary">
       <button class="tbtn sec" id="btn-shield">盾</button>
       <button class="tbtn sec" id="btn-lock">照準</button>
+      <button class="tbtn sec" id="btn-bagworm" style="display:none">隠形</button>
     </div>
   </div>
 
@@ -74,11 +75,19 @@
       <div class="logo-sub">BORDER DEFENSE MISSION</div>
       <h1 class="logo">TRIGGER ON</h1>
       <p class="tagline">目標：トリオン兵を倒して、最後にラービットを倒せばクリア！</p>
+      <div id="rank-line" class="rank-line">ランク C — 0 pt</div>
+      <div id="stage-select">
+        <button type="button" class="stage-btn selected" data-stage="1"><b>Stage 1</b> 三門市街地<span class="stage-sub">未クリア</span></button>
+        <button type="button" class="stage-btn" data-stage="2"><b>Stage 2</b> 警戒区域<span class="stage-sub">🔒 Stage 1 クリアで解放</span></button>
+        <button type="button" class="stage-btn" data-stage="3"><b>Stage 3</b> 本部防衛<span class="stage-sub">🔒 Stage 2 クリアで解放</span></button>
+      </div>
+      <button id="loadout-btn" class="big-btn sub-btn" type="button">トリガーセット</button>
       <div class="controls-help">
-        <div><b>PC</b>: WASD 移動 / マウスドラッグ 視点 / 左クリックor J 攻撃(3段コンボ) / Space ジャンプ(×2で二段) / Shift 回避(無敵+残像) / K スキル / L 必殺(ゲージ100%) / E or 1-4 トリガー切替 / F シールド / G グラスホッパー / Q or Tab ロックオン / R ベイルアウト</div>
+        <div><b>PC</b>: WASD 移動 / マウスドラッグ 視点 / 左クリックor J 攻撃(3段コンボ) / Space ジャンプ(×2で二段) / Shift 回避(無敵+残像) / K スキル / L 必殺(ゲージ100%) / E or 1-4 トリガー切替 / F シールド / G グラスホッパー / C バグワーム（セット時） / Q or Tab ロックオン / R ベイルアウト</div>
+        <div><b>壁登り</b>: 建物の壁に向かって移動し続けると壁を登れます（トリオン消費）。屋根の上で戦うことも可能。登っている最中のジャンプは壁ジャンプ</div>
         <div><b>調整</b>: F9 で当たり判定（ワイヤーフレーム）を表示/非表示（デバッグ用）</div>
         <div><b>画質</b>: <label><input type="radio" name="quality" value="high" checked> 高（影・高解像）</label> <label><input type="radio" name="quality" value="low"> 低（モバイル軽量）</label></div>
-        <div><b>スマホ</b>: 左半分を触った場所にスティックが出ます（端まで倒すとスプリント） / 視点は右半分ドラッグで操作（自動では動きません） / 攻撃ボタン連打でOK（近くの敵に自動で向きます） / 「照準」ボタンでロックオン / トリガー切替は下のスロット、ベイルアウトは一時停止（⏸）から</div>
+        <div><b>スマホ</b>: 左半分を触った場所にスティックが出ます（端まで倒すとスプリント） / 視点は右半分ドラッグで操作（自動では動きません） / 攻撃ボタン連打でOK（近くの敵に自動で向きます） / 「照準」ボタンでロックオン / トリガー切替は下のスロット、ベイルアウトは一時停止（⏸）から / トリガーの編成はタイトルの「トリガーセット」から</div>
       </div>
       <button id="start-btn" class="big-btn">トリガーオン — 出撃</button>
       <div id="start-error" class="start-error hidden"></div>
@@ -96,6 +105,23 @@
       <p class="tagline">一時停止中</p>
       <button id="pause-resume-btn" class="big-btn">再開</button>
       <button id="pause-bail-btn" class="big-btn">ベイルアウト</button>
+    </div>
+  </div>
+
+  <!-- Loadout editor (round-10): canon 8 slots — main x4 / sub x4 -->
+  <div id="loadout-panel" class="overlay hidden">
+    <div class="panel">
+      <div class="logo-sub">TRIGGER SET</div>
+      <p class="tagline">トリガーセット — スロットを選んで、セットするトリガーを選ぼう</p>
+      <div class="lo-label">メイン（攻撃トリガー）</div>
+      <div id="lo-main-slots" class="lo-row"></div>
+      <div class="lo-label">サブ（補助トリガー）</div>
+      <div id="lo-sub-slots" class="lo-row"></div>
+      <div id="lo-picker"></div>
+      <div id="lo-note" class="lo-note"></div>
+      <div id="lo-error" class="start-error"></div>
+      <button id="lo-save-btn" class="big-btn" type="button">保存</button>
+      <button id="lo-close-btn" class="big-btn sub-btn" type="button">閉じる</button>
     </div>
   </div>
 
@@ -165,6 +191,6 @@ if ('serviceWorker' in navigator) {
   }, 6000);
 })();
 </script>
-<script type="module" src="js/main.js?v=9"></script>
+<script type="module" src="js/main.js?v=10"></script>
 </body>
 </html>
