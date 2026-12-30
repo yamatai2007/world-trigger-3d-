@@ -5,7 +5,9 @@ import * as THREE from 'three';
 import { groundHeightAt, collidesAt, WORLD_SIZE } from './world.js';
 import { audio } from './audio.js';
 
-const M = (c, o = {}) => new THREE.MeshLambertMaterial({ color: c, ...o });
+const _grad = (() => { const t = new THREE.DataTexture(new Uint8Array([100, 165, 225, 255]), 4, 1, THREE.RedFormat); t.minFilter = t.magFilter = THREE.NearestFilter; t.needsUpdate = true; return t; })();
+const M = (c, o = {}) => new THREE.MeshToonMaterial({ color: c, gradientMap: _grad, ...o });
+const GLOW = c => new THREE.MeshBasicMaterial({ color: c });
 function outlined(mesh, scale = 1.045) {
   const o = new THREE.Mesh(mesh.geometry, new THREE.MeshBasicMaterial({ color: 0x0a1420, side: THREE.BackSide }));
   o.scale.setScalar(scale); mesh.add(o); return mesh;
@@ -24,6 +26,17 @@ export function buildAgentModel() {
   part(new THREE.BoxGeometry(0.5, 0.56, 0.3), suit, 0, 0.3, 0, torso, true); // jacket torso
   part(new THREE.BoxGeometry(0.52, 0.14, 0.32), accent, 0, 0.52, 0, torso); // collar band
   part(new THREE.BoxGeometry(0.2, 0.34, 0.05), 0xf0f3f6, 0, 0.3, 0.16, torso); // chest panel
+  // glowing chest emblem (Border-style diamond) + gold trim lines
+  const emblem = new THREE.Mesh(new THREE.OctahedronGeometry(0.085), GLOW(0x53d9ff)); emblem.position.set(0, 0.38, 0.2); torso.add(emblem);
+  part(new THREE.BoxGeometry(0.52, 0.045, 0.31), accent, 0, 0.06, 0, torso);
+  part(new THREE.BoxGeometry(0.44, 0.07, 0.28), 0x11161f, 0, -0.06, 0, torso); // belt
+  const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.06, 0.02), GLOW(0xffd94d)); buckle.position.set(0, -0.06, 0.15); torso.add(buckle);
+  part(new THREE.BoxGeometry(0.3, 0.42, 0.14), 0x1a2230, 0, 0.28, -0.22, torso, true); // backpack / trigger holder case
+  const packLight = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.05, 0.02), GLOW(0x53d9ff)); packLight.position.set(0, 0.42, -0.3); torso.add(packLight);
+  for (const sd of [-1, 1]) { // shoulder pads with accent edge
+    part(new THREE.BoxGeometry(0.24, 0.12, 0.26), 0x2e394d, sd * 0.36, 0.6, 0, torso, true);
+    part(new THREE.BoxGeometry(0.24, 0.04, 0.26), accent, sd * 0.36, 0.67, 0, torso);
+  }
   const headG = new THREE.Group(); headG.position.y = 0.72; torso.add(headG);
   part(new THREE.SphereGeometry(0.21, 18, 14), skin, 0, 0.14, 0, headG, true); // face
   // hair: cap + fringe + side locks + ahoge-like top tuft
@@ -32,6 +45,10 @@ export function buildAgentModel() {
   part(new THREE.BoxGeometry(0.4, 0.13, 0.1), hairC, 0, 0.26, 0.17, headG);
   for (const s of [-1, 1]) part(new THREE.BoxGeometry(0.07, 0.3, 0.14), hairC, s * 0.2, 0.02, 0.02, headG);
   part(new THREE.CylinderGeometry(0.02, 0.035, 0.18, 6), hairC, 0.05, 0.42, 0, headG).rotation.z = -0.4;
+  for (const [hx, hz, rz] of [[-0.12, -0.05, 0.5], [0.1, -0.1, -0.45], [0, 0.08, 0.15]]) { // hair spikes
+    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.24, 6), M(hairC)); spike.position.set(hx, 0.42, hz); spike.rotation.z = rz; headG.add(spike);
+  }
+  const hairBand = new THREE.Mesh(new THREE.TorusGeometry(0.215, 0.018, 6, 20, Math.PI), GLOW(0xe8b13a)); hairBand.position.set(0, 0.2, 0.01); hairBand.rotation.x = 0.5; headG.add(hairBand);
   // eyes
   const eyeMat = new THREE.MeshBasicMaterial({ color: 0x1c2f4a });
   for (const s of [-1, 1]) { const e = new THREE.Mesh(new THREE.PlaneGeometry(0.045, 0.075), eyeMat); e.position.set(s * 0.078, 0.13, 0.2); headG.add(e); }
@@ -41,12 +58,14 @@ export function buildAgentModel() {
     part(new THREE.BoxGeometry(0.15, 0.52, 0.17), suit, 0, -0.24, 0, sh, true);
     part(new THREE.SphereGeometry(0.075, 10, 8), skin, 0, -0.56, 0, sh);
     part(new THREE.BoxGeometry(0.16, 0.1, 0.18), accent, 0, -0.05, 0, sh);
+    part(new THREE.BoxGeometry(0.19, 0.2, 0.21), 0x39465c, 0, -0.42, 0, sh, true); // forearm guard
     return sh;
   }
   function leg(side) {
     const hip = new THREE.Group(); hip.position.set(side * 0.13, -0.06, 0); hips.add(hip);
     part(new THREE.BoxGeometry(0.17, 0.52, 0.19), suit, 0, -0.26, 0, hip, true);
     part(new THREE.BoxGeometry(0.18, 0.42, 0.2), 0x171d29, 0, -0.72, 0, hip);
+    part(new THREE.BoxGeometry(0.21, 0.16, 0.23), accent, 0, -0.52, 0, hip); // knee/shin accent
     part(new THREE.BoxGeometry(0.19, 0.1, 0.3), 0xe8ecf0, 0, -0.95, 0.04, hip); // shoe
     return hip;
   }
@@ -135,8 +154,9 @@ export class Player {
     this.vel.y -= 26 * dt; if (this.vel.y < -34) this.vel.y = -34;
     const p = this.pos;
     const nx = p.x + this.vel.x * dt, nz = p.z + this.vel.z * dt;
-    if (!collidesAt(nx, p.z, p.y)) p.x = THREE.MathUtils.clamp(nx, -WORLD_SIZE, WORLD_SIZE);
-    if (!collidesAt(p.x, nz, p.y)) p.z = THREE.MathUtils.clamp(nz, -WORLD_SIZE, WORLD_SIZE);
+    if (!collidesAt(nx, p.z, p.y)) p.x = THREE.MathUtils.clamp(nx, -104, 104);
+    if (!collidesAt(p.x, nz, p.y)) p.z = THREE.MathUtils.clamp(nz, -104, 104);
+    if (p.y < -8) { p.set(0, 0, 14); this.vel.set(0, 0, 0); } // fell out of the world: respawn at plaza
     p.y += this.vel.y * dt;
     const g = groundHeightAt(p.x, p.z, p.y + 0.6);
     if (p.y <= g) { p.y = g; this.vel.y = 0; this.onGround = true; this.jumps = 0; } else if (p.y > g + 0.05) this.onGround = false;
