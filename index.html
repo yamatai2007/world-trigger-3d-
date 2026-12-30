@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>TRIGGER ON — 三門市防衛ミッション | World Trigger Fan Game</title>
-<link rel="stylesheet" href="css/style.css?v=10">
+<link rel="stylesheet" href="css/style.css?v=11">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#05101c">
 <meta name="mobile-web-app-capable" content="yes">
@@ -14,7 +14,7 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
 <script type="importmap">
-{ "imports": { "three": "./vendor/three.module.js?v=10" } }
+{ "imports": { "three": "./vendor/three.module.js?v=11", "three/addons/": "./vendor/addons/" } }
 </script>
 </head>
 <body>
@@ -93,7 +93,7 @@
       <div id="start-error" class="start-error hidden"></div>
       <div id="diag-banner" class="diag-banner hidden"></div>
       <button id="reload-btn" class="big-btn hidden" type="button">再読み込み（キャッシュを消して読み直す）</button>
-      <p class="note">ファンメイド作品です。モデル・コードはすべてオリジナル（Three.js の図形で procedurally 生成）。</p>
+      <p class="note">ファンメイド作品です。モデル・コードはすべてオリジナル（キャラクター／トリオン兵は Blender 製モデル、読み込めない環境では Three.js の図形モデルで表示）。</p>
       <p class="note install-hint">📱 アプリ化: iPhone Safari では「共有 → ホーム画面に追加」でインストールできます（オフラインでも起動可）。</p>
     </div>
   </div>
@@ -105,6 +105,7 @@
       <p class="tagline">一時停止中</p>
       <button id="pause-resume-btn" class="big-btn">再開</button>
       <button id="pause-bail-btn" class="big-btn">ベイルアウト</button>
+      <button id="pause-title-btn" class="big-btn sub-btn" type="button">タイトルに戻る</button>
     </div>
   </div>
 
@@ -132,6 +133,7 @@
       <div id="rank" class="rank"></div>
       <div id="end-stats"></div>
       <button id="retry-btn" class="big-btn">もう一度出撃</button>
+      <button id="end-title-btn" class="big-btn sub-btn" type="button">タイトルに戻る</button>
     </div>
   </div>
 </div>
@@ -191,6 +193,6 @@ if ('serviceWorker' in navigator) {
   }, 6000);
 })();
 </script>
-<script type="module" src="js/main.js?v=10"></script>
+<script type="module" src="js/main.js?v=11"></script>
 </body>
 </html>
