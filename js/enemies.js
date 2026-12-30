@@ -1,8 +1,8 @@
 // enemies.js — Procedural Trion soldiers with distinct silhouettes + AI.
 // Marmod (burrow melee) / Bamster (charge) / Ilgar (flying bomber) / Rabbit (boss).
 import * as THREE from 'three';
-import { audio } from './audio.js?v=7';
-import { groundHeightAt } from './world.js?v=7';
+import { audio } from './audio.js?v=8';
+import { groundHeightAt } from './world.js?v=8';
 
 let NEXT_ID = 1;
 const _grad = (() => { const t = new THREE.DataTexture(new Uint8Array([100, 165, 225, 255]), 4, 1, THREE.RedFormat); t.minFilter = t.magFilter = THREE.NearestFilter; t.needsUpdate = true; return t; })();
@@ -57,65 +57,67 @@ export class Enemy {
     this.group.scale.setScalar(0.25);
   }
   buildModel() {
-    const g = this.group, dark = 0x2c313a, shell = 0x49505c, eye = new THREE.MeshBasicMaterial({ color: 0xffcf3f });
+    // Anime palette (round-8): Trion soldiers are near-black charcoal
+    // bodies; the glow comes from YELLOW-GREEN Trion cores/eyes (0xc8ff4d).
+    const g = this.group, dark = 0x14161c, shell = 0x23262e, eye = new THREE.MeshBasicMaterial({ color: 0xc8ff4d });
     const eyeAt = (x, y, z, s = 0.09) => { const e = new THREE.Mesh(new THREE.SphereGeometry(s, 8, 8), eye); e.position.set(x, y, z); g.add(e); };
     if (this.type === 'marmod') { // mole: low armored dome, drill claws, single eye band
       const body = ol(sph(0.85, shell, 0, 0.62, 0, g)); body.scale.set(1.15, 0.78, 1.3);
-      for (let i = 0; i < 4; i++) { const sp = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.5, 6), M(0xd8dde2)); sp.position.set((i % 2 ? 0.35 : -0.35), 1.05, -0.5 + (i >> 1) * 0.55); sp.rotation.x = -0.5; sp.castShadow = true; g.add(sp); } // back spikes
-      bx(0.9, 0.1, 0.9, 0xffcf3f, 0, 1.02, -0.1, g); // glowing back plate
+      for (let i = 0; i < 4; i++) { const sp = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.5, 6), M(0x9aa2ac)); sp.position.set((i % 2 ? 0.35 : -0.35), 1.05, -0.5 + (i >> 1) * 0.55); sp.rotation.x = -0.5; sp.castShadow = true; g.add(sp); } // back spikes
+      bx(0.9, 0.1, 0.9, 0xc8ff4d, 0, 1.02, -0.1, g); // glowing back core plate (yellow-green Trion)
       bx(1.1, 0.22, 0.5, dark, 0, 0.95, 0.35, g);
-      for (const s of [-1, 1]) { const claw = bx(0.16, 0.7, 0.3, 0xd8dde2, s * 0.78, 0.42, 0.55, g); claw.rotation.x = 0.7; claw.rotation.z = s * 0.4; const leg = bx(0.22, 0.5, 0.22, dark, s * 0.5, 0.25, -0.5, g); void leg; }
+      for (const s of [-1, 1]) { const claw = bx(0.16, 0.7, 0.3, 0x9aa2ac, s * 0.78, 0.42, 0.55, g); claw.rotation.x = 0.7; claw.rotation.z = s * 0.4; const leg = bx(0.22, 0.5, 0.22, dark, s * 0.5, 0.25, -0.5, g); void leg; }
       eyeAt(0, 0.78, 0.98, 0.13);
       this.animParts = { body };
     } else if (this.type === 'bamster') { // huge quadruped with horn + back plates
       const body = ol(bx(2.6, 1.7, 3.6, shell, 0, 1.7, 0, g)); body.rotation.x = 0.04;
-      for (const sd of [-1, 1]) { bx(0.18, 1.2, 2.6, 0x39424e, sd * 1.38, 1.7, 0, g); const tusk = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.8, 6), M(0xd8dde2)); tusk.position.set(sd * 0.85, 1.1, 2.9); tusk.rotation.x = 1.9; g.add(tusk); } // side plates + tusks
+      for (const sd of [-1, 1]) { bx(0.18, 1.2, 2.6, 0x1b1e24, sd * 1.38, 1.7, 0, g); const tusk = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.8, 6), M(0x9aa2ac)); tusk.position.set(sd * 0.85, 1.1, 2.9); tusk.rotation.x = 1.9; g.add(tusk); } // side plates + tusks
       const tail = bx(0.3, 0.3, 1.4, dark, 0, 2, -2.4, g); tail.rotation.x = 0.5;
       for (let i = 0; i < 3; i++) bx(2.2 - i * 0.3, 0.35, 0.8, dark, 0, 2.7, -1 + i, g);
       const head = bx(1.5, 1.1, 1.4, dark, 0, 1.5, 2.2, g); void head;
-      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.32, 1.6, 8), M(0xd8dde2)); horn.position.set(0, 2.3, 2.9); horn.rotation.x = 1.1; horn.castShadow = true; g.add(horn);
+      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.32, 1.6, 8), M(0x9aa2ac)); horn.position.set(0, 2.3, 2.9); horn.rotation.x = 1.1; horn.castShadow = true; g.add(horn);
       this.legs = [];
       for (const [x, z] of [[-1, 1.3], [1, 1.3], [-1, -1.3], [1, -1.3]]) this.legs.push(bx(0.5, 1.5, 0.5, dark, x, 0.75, z, g));
       eyeAt(-0.4, 1.7, 2.95, 0.11); eyeAt(0.4, 1.7, 2.95, 0.11);
       this.animParts = { body };
     } else if (this.type === 'ilgar') { // flying manta: wide wing, hanging core
       const wing = ol(bx(5.6, 0.22, 2.4, shell, 0, 0, 0, g)); wing.rotation.y = 0;
-      bx(4.6, 0.1, 0.5, 0xffcf3f, 0, 0.14, 0.8, g); // glowing wing stripe
+      bx(4.6, 0.1, 0.5, 0xc8ff4d, 0, 0.14, 0.8, g); // glowing wing stripe (yellow-green Trion)
       const tipL = bx(1.6, 0.18, 1.1, dark, -3.2, 0, -0.5, g); tipL.rotation.z = 0.25; const tipR = bx(1.6, 0.18, 1.1, dark, 3.2, 0, -0.5, g); tipR.rotation.z = -0.25;
       sph(0.62, dark, 0, -0.45, 0, g);
       eyeAt(0, -0.4, 0.55, 0.16);
       this.animParts = { wing };
-    } else { // rabbit: tall white humanoid, long ears, core in chest
-      const white = 0xe9edf2;
+    } else { // rabbit: tall white humanoid, long ears, core in chest — cleaner/brighter white (round-8), deeper red accents
+      const white = 0xf5f8fb;
       const torso = ol(bx(0.95, 1.25, 0.55, white, 0, 1.75, 0, g));
-      for (const sd of [-1, 1]) { bx(0.34, 0.2, 0.4, 0xb9c2cc, sd * 0.62, 2.32, 0, g); bx(0.17, 0.22, 0.12, 0xff5544, sd * 0.2, 4.18, 0, g); } // shoulder pads + red ear tips
+      for (const sd of [-1, 1]) { bx(0.34, 0.2, 0.4, 0xc3ccd6, sd * 0.62, 2.32, 0, g); bx(0.17, 0.22, 0.12, 0xe8382a, sd * 0.2, 4.18, 0, g); } // shoulder pads + red ear tips
       sph(0.42, white, 0, 2.75, 0, g, 12, 10);
       for (const s of [-1, 1]) { const ear = bx(0.16, 1.15, 0.1, white, s * 0.2, 3.55, 0, g); ear.rotation.z = s * -0.14; }
       this.armL = bx(0.24, 1.25, 0.24, white, -0.68, 1.8, 0, g); this.armR = bx(0.24, 1.25, 0.24, white, 0.68, 1.8, 0, g);
       this.armL.geometry.translate(0, -0.5, 0); this.armR.geometry.translate(0, -0.5, 0);
       this.armL.position.y = 2.3; this.armR.position.y = 2.3;
       this.legL = bx(0.28, 1.1, 0.28, white, -0.26, 0.55, 0, g); this.legR = bx(0.28, 1.1, 0.28, white, 0.26, 0.55, 0, g);
-      const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.24), new THREE.MeshBasicMaterial({ color: 0xffcf3f })); core.position.set(0, 1.9, 0.33); g.add(core);
+      const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.29), new THREE.MeshBasicMaterial({ color: 0xffd94d })); core.position.set(0, 1.9, 0.34); g.add(core); // emphasized glowing core
       eyeAt(-0.14, 2.8, 0.38, 0.07); eyeAt(0.14, 2.8, 0.38, 0.07);
       this.animParts = { torso };
     }
     // --- extra silhouette detail (graphics pass) ---
-    const glowY = new THREE.MeshBasicMaterial({ color: 0xffcf3f });
+    const glowY = new THREE.MeshBasicMaterial({ color: 0xc8ff4d }); // yellow-green Trion glow (soldiers)
     if (this.type === 'marmod') {
-      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.55, 6), M(0xd8dde2)); horn.position.set(0, 0.72, 1.05); horn.rotation.x = 1.25; g.add(horn); // nose drill
+      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.55, 6), M(0x9aa2ac)); horn.position.set(0, 0.72, 1.05); horn.rotation.x = 1.25; g.add(horn); // nose drill
       const tail = bx(0.18, 0.18, 0.8, dark, 0, 0.5, -1.15, g); tail.rotation.x = -0.35;
       const band = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.09, 0.06), glowY); band.position.set(0, 0.86, 0.92); g.add(band); // glowing eye band
     } else if (this.type === 'bamster') {
-      for (const sd of [-1, 1]) { bx(0.9, 0.5, 1.5, 0x39424e, sd * 1.05, 2.85, 0.6, g); const st = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.16, 2.2), glowY); st.position.set(sd * 1.5, 1.95, 0, g); g.add(st); } // shoulder armor + glow seams
-      const crest = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.9, 6), M(0xd8dde2)); crest.position.set(0, 2.35, 2.2); crest.rotation.x = -0.3; g.add(crest);
+      for (const sd of [-1, 1]) { bx(0.9, 0.5, 1.5, 0x1b1e24, sd * 1.05, 2.85, 0.6, g); const st = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.16, 2.2), glowY); st.position.set(sd * 1.5, 1.95, 0, g); g.add(st); } // shoulder armor + glow seams
+      const crest = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.9, 6), M(0x9aa2ac)); crest.position.set(0, 2.35, 2.2); crest.rotation.x = -0.3; g.add(crest);
     } else if (this.type === 'ilgar') {
       const fin = bx(0.16, 0.9, 0.7, dark, 0, 0.35, -1.35, g); fin.rotation.x = 0.3;
-      bx(3.4, 0.08, 0.34, 0xffcf3f, 0, -0.14, -0.7, g); // second wing stripe (underside)
+      bx(3.4, 0.08, 0.34, 0xc8ff4d, 0, -0.14, -0.7, g); // second wing stripe (underside)
       const ring = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.05, 6, 14), glowY); ring.position.set(0, -0.4, 0.58); g.add(ring); // eye ring
     } else {
-      bx(0.8, 0.5, 0.1, 0xb9c2cc, 0, 0.95, 0.3, g); bx(0.8, 0.5, 0.1, 0xb9c2cc, 0, 0.95, -0.3, g); // waist cloth (front/back)
-      const blade = bx(0.05, 0.85, 0.16, 0xffcf3f, 0.78, 1.55, 0.28, g); blade.rotation.x = 0.5; // arm blade (glow)
-      const coreRing = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.045, 6, 16), glowY); coreRing.position.set(0, 1.9, 0.34); g.add(coreRing);
+      bx(0.8, 0.5, 0.1, 0xc3ccd6, 0, 0.95, 0.3, g); bx(0.8, 0.5, 0.1, 0xc3ccd6, 0, 0.95, -0.3, g); // waist cloth (front/back)
+      const blade = bx(0.05, 0.85, 0.16, 0xffd94d, 0.78, 1.55, 0.28, g); blade.rotation.x = 0.5; // arm blade (glow)
+      const coreRing = new THREE.Mesh(new THREE.TorusGeometry(0.4, 0.065, 6, 16), new THREE.MeshBasicMaterial({ color: 0xffd94d })); coreRing.position.set(0, 1.9, 0.35); g.add(coreRing); // emphasized core ring
     }
     // HP bar sprite (canvas). FIX (playtest: "giant yellow bar across the
     // screen"): the old sprite used sizeAttenuation with a 1.9-3.4m scale, so
@@ -130,7 +132,7 @@ export class Enemy {
     this.hpSprite.visible = false;
     this.hpSprite.position.y = this.type === 'ilgar' ? 1.4 : this.type === 'bamster' ? 3.6 : this.type === 'rabbit' ? 4.4 : 1.8;
     g.add(this.hpSprite); this.drawHp();
-    addRimShells(g, this.isBoss ? 0xff6040 : 0xffcf3f); // gold rim (red for the Rabbit)
+    addRimShells(g, this.isBoss ? 0xff6040 : 0xc8ff4d); // yellow-green Trion rim (red for the Rabbit)
   }
   drawHp() {
     const c = this.hpCtx; c.clearRect(0, 0, 96, 12);
@@ -145,7 +147,7 @@ export class Enemy {
     game.onPlayerHitEnemy(this, dmg, crit);
     game.effects.damageNumber(this.pos.clone().setY(this.pos.y + this.aimHeight + 0.8), dmg, game.camera, crit ? 'crit' : '');
     const hitPos = this.pos.clone().setY(this.pos.y + this.aimHeight);
-    game.effects.burst(hitPos, 0xffcf3f, crit ? 10 : 5, 3, 0.4);
+    game.effects.burst(hitPos, this.isBoss ? 0xffd94d : 0xc8ff4d, crit ? 10 : 5, 3, 0.4);
     game.effects.shards(hitPos, crit ? 0xffd94d : 0xffe9b0, crit ? 7 : 4); // chunky cube shards on impact
     game.effects.buzz(10); // haptic tick on a landed hit (throttled inside)
     audio.hit();

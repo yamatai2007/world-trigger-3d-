@@ -1,13 +1,13 @@
 // main.js — game glue: renderer/camera, input (PC + touch, any orientation),
 // mission phases, hostile projectiles, bail out, hitstop/slow-mo timescale.
 import * as THREE from 'three';
-import { buildWorld, BOSS_POS, groundHeightAt, collidesAt, camBlockedAt } from './world.js?v=7';
-import { Player } from './player.js?v=7';
-import { TriggerSystem } from './triggers.js?v=7';
-import { spawnWave, spawnBoss } from './enemies.js?v=7';
-import { Effects } from './effects.js?v=7';
-import { UI } from './ui.js?v=7';
-import { audio } from './audio.js?v=7';
+import { buildWorld, BOSS_POS, groundHeightAt, collidesAt, camBlockedAt } from './world.js?v=8';
+import { Player } from './player.js?v=8';
+import { TriggerSystem } from './triggers.js?v=8';
+import { spawnWave, spawnBoss } from './enemies.js?v=8';
+import { Effects } from './effects.js?v=8';
+import { UI } from './ui.js?v=8';
+import { audio } from './audio.js?v=8';
 
 const canvas = document.getElementById('game-canvas');
 const quality = () => (document.querySelector('input[name="quality"]:checked')?.value || 'high');

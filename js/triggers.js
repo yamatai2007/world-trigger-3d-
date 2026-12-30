@@ -1,7 +1,7 @@
 // triggers.js — Trigger set with faithful patterns + 3-stage normal combos,
 // per-trigger skills, and a Burst (Full Attack). Projectiles & melee resolved here.
 import * as THREE from 'three';
-import { audio } from './audio.js?v=7';
+import { audio } from './audio.js?v=8';
 
 export const TRIGGERS = [
   { id: 'asteroid', name: 'アステロイド', key: '1', cost: 4, color: 0x66d9ff, kind: 'shot' },
@@ -21,13 +21,15 @@ export class TriggerSystem {
     // Rebuilt as an unmissable group: a hexagonal barrier wall in front of
     // the player (solid + wireframe hex overlay, pulsing) plus a faint dome.
     this.shieldGroup = new THREE.Group();
-    const wallMat = new THREE.MeshBasicMaterial({ color: 0x53c8ff, transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthWrite: false });
+    // Anime shield color (round-8): PALE GREEN-WHITE hexagonal plates,
+    // not blue — a bright mint wall + near-white hex wireframe + green dome.
+    const wallMat = new THREE.MeshBasicMaterial({ color: 0xa9f2c6, transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthWrite: false });
     this.shieldWall = new THREE.Mesh(new THREE.CircleGeometry(1.3, 6), wallMat);
     this.shieldWall.position.set(0, 0, 1.05);
-    const wire = new THREE.Mesh(new THREE.CircleGeometry(1.32, 6), new THREE.MeshBasicMaterial({ color: 0xbdf1ff, transparent: true, opacity: 0.9, wireframe: true, depthWrite: false }));
+    const wire = new THREE.Mesh(new THREE.CircleGeometry(1.32, 6), new THREE.MeshBasicMaterial({ color: 0xeafff0, transparent: true, opacity: 0.9, wireframe: true, depthWrite: false }));
     wire.position.copy(this.shieldWall.position);
     this.shieldWall.userData.wire = wire;
-    const dome = new THREE.Mesh(new THREE.SphereGeometry(1.6, 18, 12), new THREE.MeshBasicMaterial({ color: 0x7fe8ff, transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false }));
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(1.6, 18, 12), new THREE.MeshBasicMaterial({ color: 0x8ff7b6, transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false }));
     this.shieldGroup.add(this.shieldWall, wire, dome);
     this.shieldGroup.visible = false;
     scene.add(this.shieldGroup);
@@ -38,10 +40,27 @@ export class TriggerSystem {
     const mk = (build) => { const grp = new THREE.Group(); build(grp); grp.visible = false; p.model.armR.add(grp); grp.position.set(0, -0.58, 0.08); return grp; };
     const basic = (c, o = .8) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o });
     this.weapons = {
-      asteroid: mk(g => { const c = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.3), basic(0x9fe8ff, .92)); g.add(c); }),
-      kogetsu: mk(g => { const b = new THREE.Mesh(new THREE.BoxGeometry(0.055, 1.55, 0.2), basic(0xffe97a, .95)); b.position.y = -0.8; g.add(b); const h = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.3, 0.09), new THREE.MeshLambertMaterial({ color: 0x222a38 })); g.add(h); }),
-      scorpion: mk(g => { const b = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.85, 0.11), basic(0x7dffb0, .95)); b.position.y = -0.45; g.add(b); }),
-      raygust: mk(g => { const b = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.05, 0.46), basic(0xff9a5c, .95)); b.position.y = -0.55; g.add(b); }),
+      // Asteroid in hand = a small CLUSTER of glowing cubes (center + 4 satellites)
+      asteroid: mk(g => {
+        const c = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.26, 0.26), basic(0x9fe8ff, .92)); g.add(c);
+        for (const [ox, oy] of [[0.24, 0.1], [-0.24, 0.1], [0.1, -0.24], [-0.1, 0.26]]) { const s = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.13, 0.13), basic(0xcdf3ff, .9)); s.position.set(ox, oy, 0); g.add(s); }
+      }),
+      // Kogetsu (round-8): glowing yellow ENERGY blade — bright core spine
+      // inside a golden blade, tip segment angled for a slight curve feel.
+      kogetsu: mk(g => {
+        const b = new THREE.Mesh(new THREE.BoxGeometry(0.055, 1.15, 0.19), basic(0xffd94d, .95)); b.position.y = -0.62; g.add(b);
+        const tip = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.55, 0.15), basic(0xffd94d, .95)); tip.position.set(0, -1.38, 0.05); tip.rotation.x = 0.22; g.add(tip);
+        const core = new THREE.Mesh(new THREE.BoxGeometry(0.02, 1.62, 0.07), basic(0xfffbe8, 1)); core.position.set(0, -0.86, 0); core.rotation.x = 0.06; g.add(core);
+        const h = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.3, 0.09), new THREE.MeshLambertMaterial({ color: 0x222a38 })); g.add(h);
+      }),
+      // Scorpion: thinner, quicker blade
+      scorpion: mk(g => { const b = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.95, 0.09), basic(0x7dffb0, .95)); b.position.y = -0.5; g.add(b); const core = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.9, 0.035), basic(0xeafff0, 1)); core.position.y = -0.5; g.add(core); }),
+      // Raygust: orange blade + hexagonal guard plate (its shield-form colors)
+      raygust: mk(g => {
+        const b = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.05, 0.46), basic(0xff9a5c, .95)); b.position.y = -0.55; g.add(b);
+        const core = new THREE.Mesh(new THREE.BoxGeometry(0.02, 1.0, 0.2), basic(0xffe3c2, 1)); core.position.y = -0.55; g.add(core);
+        const guard = new THREE.Mesh(new THREE.CircleGeometry(0.17, 6), basic(0xffb37a, .95)); guard.position.y = -0.06; guard.rotation.x = Math.PI / 2; g.add(guard);
+      }),
     };
     this.refreshWeapon();
   }
@@ -80,6 +99,12 @@ export class TriggerSystem {
   spawnCube(pos, dir, speed, dmg, opts = {}) {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.3), new THREE.MeshBasicMaterial({ color: opts.color || 0x9fe8ff, transparent: true, opacity: 0.95 }));
     mesh.position.copy(pos); this.scene.add(mesh);
+    if (opts.cluster) { // Asteroid carrier reads as a CLUSTER of cubes before it splits (round-8)
+      const satMat = new THREE.MeshBasicMaterial({ color: 0xcdf3ff, transparent: true, opacity: 0.9 });
+      for (const [ox, oy, oz] of [[0.26, 0.12, 0], [-0.26, -0.1, 0.08], [0.08, 0.26, -0.1], [-0.1, -0.26, -0.06]]) {
+        const s = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.15, 0.15), satMat); s.position.set(ox, oy, oz); mesh.add(s);
+      }
+    }
     this.projectiles.push({ mesh, vel: dir.clone().multiplyScalar(speed), dmg, life: opts.life || 1.6, friendly: true, homing: opts.homing || null, split: opts.split || 0, gravity: opts.gravity || 0, size: 1.35 });
   }
   attack(enemies) {
@@ -105,7 +130,7 @@ export class TriggerSystem {
       this.atkCd = 0.34;
       // Asteroid: one cube that visibly splits into a fan of bullets (stage3 = wider)
       const n = stage === 2 ? 7 : 5;
-      this.spawnCube(origin.clone().add(dir.clone().multiplyScalar(0.8)), dir, 30, 0, { life: 0.14, split: n, splitDmg: 7 * mult });
+      this.spawnCube(origin.clone().add(dir.clone().multiplyScalar(0.8)), dir, 30, 0, { life: 0.14, split: n, splitDmg: 7 * mult, cluster: true });
       audio.shoot();
     } else {
       const range = def.id === 'kogetsu' ? 4.4 : def.id === 'raygust' ? 4.0 : 3.6;

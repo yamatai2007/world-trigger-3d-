@@ -40,24 +40,25 @@ function box(w, h, d, color, x, y, z, parent, shadow = true) {
 
 export function buildWorld(scene, quality) {
   const world = new THREE.Group(); scene.add(world);
-  // Sky / fog / time-of-day lighting (late afternoon)
-  scene.background = new THREE.Color(0x87b8dd); // dome covers it; kept as fallback
-  scene.fog = new THREE.Fog(0x9dbfd8, 55, quality === 'high' ? 210 : 150);
-  { // gradient sky dome (warm horizon -> blue zenith)
+  // Sky / fog / time-of-day lighting — SUNSET anime grade (round-8):
+  // deep blue zenith -> pink band -> orange horizon, warm-tinted sun.
+  scene.background = new THREE.Color(0xf2a56b); // dome covers it; kept as fallback
+  scene.fog = new THREE.Fog(0xdba98c, 55, quality === 'high' ? 210 : 150);
+  { // gradient sky dome (orange-pink horizon -> blue zenith)
     const cv = document.createElement('canvas'); cv.width = 4; cv.height = 256;
     const c = cv.getContext('2d'); const gr = c.createLinearGradient(0, 0, 0, 256);
-    gr.addColorStop(0, '#3d6ea8'); gr.addColorStop(0.45, '#87b8dd'); gr.addColorStop(0.72, '#cfe3ee'); gr.addColorStop(0.88, '#ffd9a3'); gr.addColorStop(1, '#ffb37a');
+    gr.addColorStop(0, '#2f5d94'); gr.addColorStop(0.42, '#7aa7d4'); gr.addColorStop(0.64, '#d9a8bc'); gr.addColorStop(0.8, '#ffc98f'); gr.addColorStop(0.92, '#ff9e66'); gr.addColorStop(1, '#ff8a52');
     c.fillStyle = gr; c.fillRect(0, 0, 4, 256);
     const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
     const dome = new THREE.Mesh(new THREE.SphereGeometry(430, 20, 12), new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, fog: false }));
     world.add(dome);
   }
-  const sun = new THREE.DirectionalLight(0xffe3b3, 1.55);
+  const sun = new THREE.DirectionalLight(0xffc182, 1.75); // longer, warmer directional tint
   sun.position.set(60, 90, 35);
   if (quality === 'high') { sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.camera.left = -110; sun.shadow.camera.right = 110; sun.shadow.camera.top = 110; sun.shadow.camera.bottom = -110; sun.shadow.camera.far = 260; sun.shadow.bias = -0.0006; }
-  scene.add(sun); scene.add(new THREE.HemisphereLight(0xbfe3ff, 0x3a4a3a, 0.75));
+  scene.add(sun); scene.add(new THREE.HemisphereLight(0xffd2a0, 0x4a4038, 0.7));
   // Sun disc + clouds (fake sky interest)
-  const sunDisc = new THREE.Mesh(new THREE.CircleGeometry(9, 24), new THREE.MeshBasicMaterial({ color: 0xfff2c4, fog: false }));
+  const sunDisc = new THREE.Mesh(new THREE.CircleGeometry(11, 24), new THREE.MeshBasicMaterial({ color: 0xffe9b8, fog: false }));
   sunDisc.position.set(150, 150, 90); sunDisc.lookAt(0, 0, 0); world.add(sunDisc);
   // Soft billboard clouds (round-5): canvas-painted puff sprites that
   // drift slowly across the sky (userData.update wraps them around).
@@ -115,10 +116,34 @@ export function buildWorld(scene, quality) {
   const winDarkMat = new THREE.MeshBasicMaterial({ color: 0x27384a });
   const buildingFaces = []; // {x,z,d,h} south faces, for shop signs below
   let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  // Pitched-roof HOUSES (round-8): Japanese residential Mikado City — a
+  // house is a low box + two sloped roof slabs + triangle gables, in a few
+  // body/roof color variants. Collider height = ridge height, footprint =
+  // body footprint, registered exactly like the flat buildings.
+  const houseBodies = [0xe6ddc8, 0xd9c9a8, 0xcfd4d8, 0xb9c6cf, 0xe2cfc0];
+  const houseRoofs = [0x3d4654, 0x7a4636, 0x35504e, 0x54443a];
+  function buildHouse(cx, cz, w, d) {
+    const wallH = 4.3 + rnd() * 0.7, bw = w * 0.82, bd = d * 0.82;
+    const bodyC = houseBodies[(rnd() * houseBodies.length) | 0], roofC = houseRoofs[(rnd() * houseRoofs.length) | 0];
+    box(bw, wallH, bd, bodyC, cx, wallH / 2, cz, world);
+    const rise = 2.4 + rnd() * 0.5, run = bd / 2 + 0.55;
+    const slabLen = Math.hypot(run, rise), ang = Math.atan2(rise, run);
+    const slabP = box(bw + 1.0, 0.14, slabLen, roofC, cx, wallH + rise / 2, cz + run / 2, world); slabP.rotation.x = ang;
+    const slabM = box(bw + 1.0, 0.14, slabLen, roofC, cx, wallH + rise / 2, cz - run / 2, world); slabM.rotation.x = -ang;
+    const gableShape = new THREE.Shape(); gableShape.moveTo(-bw / 2, 0); gableShape.lineTo(bw / 2, 0); gableShape.lineTo(0, rise); gableShape.closePath();
+    const gableGeo = new THREE.ShapeGeometry(gableShape);
+    const gableMat = toon(bodyC, { side: THREE.DoubleSide });
+    for (const sd of [-1, 1]) { const gb = new THREE.Mesh(gableGeo, gableMat); gb.position.set(cx, wallH, cz + sd * bd / 2); gb.castShadow = true; world.add(gb); }
+    for (const sd of [-1, 1]) { const win = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 1.0), rnd() > 0.5 ? winLitMat : winDarkMat); win.position.set(cx + sd * bw * 0.25, 2.5, cz + bd / 2 + 0.06); world.add(win); }
+    box(0.95, 1.9, 0.08, 0x5a4632, cx, 0.95, cz + bd / 2 + 0.04, world, false); // front door
+    if (rnd() > 0.5) box(0.5, 1.2, 0.5, 0x8a7a6a, cx + bw * 0.28, wallH + rise - 0.2, cz, world, false); // chimney
+    colliders.push({ minX: cx - bw / 2, maxX: cx + bw / 2, minZ: cz - bd / 2, maxZ: cz + bd / 2, height: wallH + rise });
+  }
   for (let gx = -3; gx <= 3; gx++) for (let gz = -3; gz <= 3; gz++) {
     if ((gx === 0 && gz === 0) || (gx === 3 && gz === -3) || gx === -3) continue; // plaza / boss zone / river side
     const cx = gx * 28 + (rnd() - .5) * 4, cz = gz * 28 + (rnd() - .5) * 4;
     const w = 11 + rnd() * 6, d = 11 + rnd() * 6, h = 8 + rnd() * 22;
+    if (rnd() > 0.55 && h < 20) { buildHouse(cx, cz, w, d); continue; } // residential blocks become houses
     const b = box(w, h, d, palette[(rnd() * palette.length) | 0], cx, h / 2, cz, world);
     box(w + 0.5, 0.6, d + 0.5, 0x707880, cx, h + 0.3, cz, world); // roof lip
     if (rnd() > 0.45) box(2.4, 1.4, 2.4, 0x889098, cx + (rnd() - .5) * w * .5, h + 1.2, cz, world); // rooftop unit
@@ -180,6 +205,23 @@ export function buildWorld(scene, quality) {
   box(34, 12, 16, 0xd4d9de, 0, 6, 0, hq); box(12, 30, 12, 0xc2c9d2, 0, 15, 0, hq);
   const emblem = new THREE.Mesh(new THREE.TorusGeometry(4.2, 0.5, 10, 32), new THREE.MeshBasicMaterial({ color: 0x53d9ff }));
   emblem.position.set(0, 24, 6.4); hq.add(emblem); world.userData.emblem = emblem;
+  { // Big BORDER emblem sign on the HQ base front (round-8): canvas texture
+    // with an emblem circle + diamond and the word BORDER, so the landmark
+    // reads instantly from across the plaza.
+    const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 256;
+    const c = cv.getContext('2d');
+    c.fillStyle = '#0d2f4a'; c.fillRect(0, 0, 1024, 256);
+    c.strokeStyle = 'rgba(255,255,255,.85)'; c.lineWidth = 8; c.strokeRect(10, 10, 1004, 236);
+    c.strokeStyle = '#53d9ff'; c.lineWidth = 10; c.beginPath(); c.arc(150, 128, 82, 0, Math.PI * 2); c.stroke();
+    c.fillStyle = '#53d9ff'; c.beginPath(); c.moveTo(150, 66); c.lineTo(196, 128); c.lineTo(150, 190); c.lineTo(104, 128); c.closePath(); c.fill();
+    c.fillStyle = '#ffffff'; c.font = '900 118px sans-serif'; c.textAlign = 'left'; c.textBaseline = 'middle'; c.fillText('BORDER', 280, 118);
+    c.fillStyle = '#9fd8ef'; c.font = '700 40px sans-serif'; c.fillText('三門市支部  MIKADO CITY BRANCH', 284, 200);
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(21, 5.25), new THREE.MeshBasicMaterial({ map: tex }));
+    sign.position.set(0, 6, 8.15); hq.add(sign);
+    const signGlow = new THREE.Mesh(new THREE.BoxGeometry(21.4, 0.14, 0.08), new THREE.MeshBasicMaterial({ color: 0x53d9ff }));
+    signGlow.position.set(0, 8.85, 8.1); hq.add(signGlow);
+  }
   colliders.push({ minX: -17, maxX: 17, minZ: -86, maxZ: -70, height: 12 });
   colliders.push({ minX: -6, maxX: 6, minZ: -84, maxZ: -72, height: 30 });
   // HQ presence: perimeter wall + gate glow, antenna + blinking beacon, searchlight cones
@@ -208,6 +250,30 @@ export function buildWorld(scene, quality) {
   for (let i = -3; i <= 3; i++) for (let j = -3; j <= 3; j++) {
     box(0.22, 4.6, 0.22, 0x444a50, i * 28 + 5, 2.3, j * 28 + 5, world, false);
     const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.32, 6, 6), lampMat); bulb.position.set(i * 28 + 5, 4.8, j * 28 + 5); world.add(bulb);
+  }
+  // Utility poles + sagging power lines (round-8): the classic Japanese
+  // residential streetscape. Poles line both sides of the central street;
+  // lines are quadratic-bezier sags between pole tops (+ 2 cross spans).
+  // Poles get small AABB colliders, registered like buildings.
+  {
+    const poleMat = toon(0x4a4038);
+    const poleGeo = new THREE.CylinderGeometry(0.09, 0.13, 6.6, 6);
+    const crossGeo = new THREE.BoxGeometry(1.7, 0.12, 0.12);
+    const lineMat = new THREE.LineBasicMaterial({ color: 0x14171c });
+    const poleTops = { '-5.4': [], '5.4': [] };
+    for (const sx of [-5.4, 5.4]) for (const pz of [-70, -42, -14, 14, 42, 70]) {
+      const pole = new THREE.Mesh(poleGeo, poleMat); pole.position.set(sx, 3.3, pz); pole.castShadow = true; world.add(pole);
+      const cross = new THREE.Mesh(crossGeo, poleMat); cross.position.set(sx, 6.0, pz); world.add(cross);
+      colliders.push({ minX: sx - 0.2, maxX: sx + 0.2, minZ: pz - 0.2, maxZ: pz + 0.2, height: 6.6 });
+      poleTops[String(sx)].push(pz);
+    }
+    const sagLine = (a, b, sag) => {
+      const mid = a.clone().add(b).multiplyScalar(0.5); mid.y -= sag;
+      const pts = new THREE.QuadraticBezierCurve3(a, mid, b).getPoints(10);
+      world.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), lineMat));
+    };
+    for (const sx of [-5.4, 5.4]) { const zs = poleTops[String(sx)]; for (let i = 0; i + 1 < zs.length; i++) sagLine(new THREE.Vector3(sx, 6.05, zs[i]), new THREE.Vector3(sx, 6.05, zs[i + 1]), 0.75); }
+    for (const cz2 of [-14, 42]) sagLine(new THREE.Vector3(-5.4, 6.05, cz2), new THREE.Vector3(5.4, 6.05, cz2), 0.85); // spans across the street
   }
   // Trees
   for (let i = 0; i < 40; i++) {

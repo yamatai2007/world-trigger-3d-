@@ -2,8 +2,8 @@
 // parts are pivot groups animated in code: idle / run / dash lean / jump / attack poses.
 // Toon Lambert materials + BackSide outline shells on main parts.
 import * as THREE from 'three';
-import { groundHeightAt, collidesAt, WORLD_SIZE } from './world.js?v=7';
-import { audio } from './audio.js?v=7';
+import { groundHeightAt, collidesAt, WORLD_SIZE } from './world.js?v=8';
+import { audio } from './audio.js?v=8';
 
 const _grad = (() => { const t = new THREE.DataTexture(new Uint8Array([100, 165, 225, 255]), 4, 1, THREE.RedFormat); t.minFilter = t.magFilter = THREE.NearestFilter; t.needsUpdate = true; return t; })();
 const M = (c, o = {}) => new THREE.MeshToonMaterial({ color: c, gradientMap: _grad, ...o });
@@ -19,64 +19,80 @@ function part(geo, color, x, y, z, parent, outline = false) {
 
 export function buildAgentModel() {
   const g = new THREE.Group();
-  const suit = 0x232c3d, accent = 0xe8b13a, skin = 0xf2c9a4, hairC = 0x3a2c22;
-  const hips = new THREE.Group(); hips.position.y = 0.98; g.add(hips);
+  // Anime palette (round-8): deep-navy Border jacket, WHITE trim lines
+  // (the anime uniform's piping), gold kept only for the belt buckle.
+  const suit = 0x1f2739, trim = 0xf0f3f6, accent = 0xe8b13a, skin = 0xf2c9a4, hairC = 0x2e2119;
+  const hips = new THREE.Group(); hips.position.y = 1.04; g.add(hips); // heroic proportions: longer legs, smaller head
   part(new THREE.BoxGeometry(0.42, 0.24, 0.26), suit, 0, 0, 0, hips, true); // pelvis
   const torso = new THREE.Group(); torso.position.y = 0.1; hips.add(torso);
   part(new THREE.BoxGeometry(0.5, 0.56, 0.3), suit, 0, 0.3, 0, torso, true); // jacket torso
-  part(new THREE.BoxGeometry(0.52, 0.14, 0.32), accent, 0, 0.52, 0, torso); // collar band
+  part(new THREE.BoxGeometry(0.52, 0.14, 0.32), trim, 0, 0.52, 0, torso); // collar band (white piping)
   part(new THREE.BoxGeometry(0.2, 0.34, 0.05), 0xf0f3f6, 0, 0.3, 0.16, torso); // chest panel
-  // glowing chest emblem (Border-style diamond) + gold trim lines
+  // glowing chest emblem (Border-style diamond) + white waist trim line
   const emblem = new THREE.Mesh(new THREE.OctahedronGeometry(0.085), GLOW(0x53d9ff)); emblem.position.set(0, 0.38, 0.2); torso.add(emblem);
-  part(new THREE.BoxGeometry(0.52, 0.045, 0.31), accent, 0, 0.06, 0, torso);
+  part(new THREE.BoxGeometry(0.52, 0.045, 0.31), trim, 0, 0.06, 0, torso);
+  // Trion glow lines running down the jacket front edges + torso sides
+  for (const sd of [-1, 1]) {
+    const fl = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.4, 0.02), GLOW(0x53d9ff)); fl.position.set(sd * 0.115, 0.28, 0.165); torso.add(fl);
+    const sl = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.44, 0.028), GLOW(0x53d9ff)); sl.position.set(sd * 0.26, 0.28, 0); torso.add(sl);
+  }
   part(new THREE.BoxGeometry(0.44, 0.07, 0.28), 0x11161f, 0, -0.06, 0, torso); // belt
   const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.06, 0.02), GLOW(0xffd94d)); buckle.position.set(0, -0.06, 0.15); torso.add(buckle);
   part(new THREE.BoxGeometry(0.3, 0.42, 0.14), 0x1a2230, 0, 0.28, -0.22, torso, true); // backpack / trigger holder case
   const packLight = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.05, 0.02), GLOW(0x53d9ff)); packLight.position.set(0, 0.42, -0.3); torso.add(packLight);
-  for (const sd of [-1, 1]) { // shoulder pads with accent edge
+  for (const sd of [-1, 1]) { // shoulder pads with white trim edge
     part(new THREE.BoxGeometry(0.24, 0.12, 0.26), 0x2e394d, sd * 0.36, 0.6, 0, torso, true);
-    part(new THREE.BoxGeometry(0.24, 0.04, 0.26), accent, sd * 0.36, 0.67, 0, torso);
+    part(new THREE.BoxGeometry(0.24, 0.04, 0.26), trim, sd * 0.36, 0.67, 0, torso);
   }
-  // neck scarf (accent) + belt pouches + back glow strip: small parts that break up the "boxes" look
-  const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.055, 8, 16), M(accent)); scarf.position.set(0, 0.66, 0); scarf.rotation.x = Math.PI / 2 - 0.25; torso.add(scarf);
+  // neck scarf (light gray, anime trim tone) + belt pouches + back glow strip
+  const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.055, 8, 16), M(0xdfe6ee)); scarf.position.set(0, 0.66, 0); scarf.rotation.x = Math.PI / 2 - 0.25; torso.add(scarf);
   for (const sd of [-1, 1]) part(new THREE.BoxGeometry(0.11, 0.14, 0.07), 0x39465c, sd * 0.3, -0.06, 0.14, torso, true); // belt pouches
   const backStrip = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.34, 0.02), GLOW(0x53d9ff)); backStrip.position.set(0, 0.28, -0.3); torso.add(backStrip);
   part(new THREE.BoxGeometry(0.54, 0.05, 0.33), 0xf0f3f6, 0, 0.44, 0, torso); // chest panel top trim
   const headG = new THREE.Group(); headG.position.y = 0.72; torso.add(headG);
-  part(new THREE.SphereGeometry(0.21, 18, 14), skin, 0, 0.14, 0, headG, true); // face
-  // hair: cap + fringe + side locks + ahoge-like top tuft
-  const hairTop = part(new THREE.SphereGeometry(0.225, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.52), hairC, 0, 0.19, -0.015, headG);
+  part(new THREE.SphereGeometry(0.185, 18, 14), skin, 0, 0.13, 0, headG, true); // face (smaller head = heroic proportions)
+  // Spiky anime hair (round-8): a thin cap plus a CLUSTER of tapered cones —
+  // fringe spikes falling over the forehead, top spikes swept up/back, and
+  // back spikes pointing down, like the anime's sharp hair silhouettes.
+  const hairTop = part(new THREE.SphereGeometry(0.2, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.52), hairC, 0, 0.175, -0.015, headG);
   hairTop.scale.set(1, 0.92, 1);
-  part(new THREE.BoxGeometry(0.4, 0.13, 0.1), hairC, 0, 0.26, 0.17, headG);
-  for (const s of [-1, 1]) part(new THREE.BoxGeometry(0.07, 0.3, 0.14), hairC, s * 0.2, 0.02, 0.02, headG);
-  part(new THREE.CylinderGeometry(0.02, 0.035, 0.18, 6), hairC, 0.05, 0.42, 0, headG).rotation.z = -0.4;
-  for (const [hx, hz, rz] of [[-0.12, -0.05, 0.5], [0.1, -0.1, -0.45], [0, 0.08, 0.15]]) { // hair spikes
-    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.24, 6), M(hairC)); spike.position.set(hx, 0.42, hz); spike.rotation.z = rz; headG.add(spike);
-  }
-  const hairBand = new THREE.Mesh(new THREE.TorusGeometry(0.215, 0.018, 6, 20, Math.PI), GLOW(0xe8b13a)); hairBand.position.set(0, 0.2, 0.01); hairBand.rotation.x = 0.5; headG.add(hairBand);
+  const hairMat = M(hairC);
+  const spike = (x, y, z, rx, rz, len = 0.24, rad = 0.062) => {
+    const s = new THREE.Mesh(new THREE.ConeGeometry(rad, len, 5), hairMat);
+    s.position.set(x, y, z); s.rotation.set(rx, 0, rz); s.castShadow = true; headG.add(s); return s;
+  };
+  // fringe: three spikes tipping down over the forehead
+  spike(-0.11, 0.24, 0.16, 2.55, 0.15, 0.26); spike(0, 0.26, 0.175, 2.7, 0, 0.29); spike(0.11, 0.24, 0.16, 2.55, -0.15, 0.26);
+  // top: swept up and back
+  spike(-0.12, 0.36, -0.02, -0.55, 0.5, 0.27); spike(0.02, 0.39, -0.05, -0.7, -0.1, 0.3); spike(0.13, 0.35, -0.03, -0.5, -0.5, 0.26); spike(-0.03, 0.37, 0.07, -0.25, 0.2, 0.24);
+  // back: two spikes pointing down the neck
+  spike(-0.1, 0.16, -0.17, -2.6, 0.2, 0.26); spike(0.1, 0.16, -0.17, -2.6, -0.2, 0.26);
+  for (const s of [-1, 1]) part(new THREE.BoxGeometry(0.07, 0.28, 0.13), hairC, s * 0.185, 0.02, 0.02, headG); // side locks
+  part(new THREE.CylinderGeometry(0.018, 0.032, 0.17, 6), hairC, 0.05, 0.4, 0, headG).rotation.z = -0.4; // ahoge-like tuft
+  const hairBand = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.016, 6, 20, Math.PI), GLOW(0xe8b13a)); hairBand.position.set(0, 0.185, 0.01); hairBand.rotation.x = 0.5; headG.add(hairBand);
   // forehead guard plate with glowing slit (side-effect visor vibe)
-  part(new THREE.BoxGeometry(0.34, 0.07, 0.06), 0x2e394d, 0, 0.3, 0.18, headG);
-  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.02, 0.02), GLOW(0x53d9ff)); visor.position.set(0, 0.3, 0.22); headG.add(visor);
+  part(new THREE.BoxGeometry(0.32, 0.07, 0.06), 0x2e394d, 0, 0.28, 0.15, headG);
+  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.02, 0.02), GLOW(0x53d9ff)); visor.position.set(0, 0.28, 0.185); headG.add(visor);
   // eyes
   const eyeMat = new THREE.MeshBasicMaterial({ color: 0x1c2f4a });
-  for (const s of [-1, 1]) { const e = new THREE.Mesh(new THREE.PlaneGeometry(0.045, 0.075), eyeMat); e.position.set(s * 0.078, 0.13, 0.2); headG.add(e); }
+  for (const s of [-1, 1]) { const e = new THREE.Mesh(new THREE.PlaneGeometry(0.042, 0.07), eyeMat); e.position.set(s * 0.07, 0.12, 0.186); headG.add(e); }
   // arms (pivot at shoulder) with uniform sleeves + hands
   function arm(side) {
     const sh = new THREE.Group(); sh.position.set(side * 0.33, 0.52, 0); torso.add(sh);
     part(new THREE.BoxGeometry(0.15, 0.52, 0.17), suit, 0, -0.24, 0, sh, true);
     part(new THREE.SphereGeometry(0.075, 10, 8), skin, 0, -0.56, 0, sh);
-    part(new THREE.BoxGeometry(0.16, 0.1, 0.18), accent, 0, -0.05, 0, sh);
+    part(new THREE.BoxGeometry(0.16, 0.1, 0.18), trim, 0, -0.05, 0, sh); // white sleeve cuff
     part(new THREE.BoxGeometry(0.19, 0.2, 0.21), 0x39465c, 0, -0.42, 0, sh, true); // forearm guard
     const wristGlow = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.045, 0.19), GLOW(0x53d9ff)); wristGlow.position.set(0, -0.33, 0); sh.add(wristGlow); // trion wrist band
     return sh;
   }
-  function leg(side) {
+  function leg(side) { // longer legs (round-8 heroic proportions): thigh + shin reach ~0.99 below the hip pivot
     const hip = new THREE.Group(); hip.position.set(side * 0.13, -0.06, 0); hips.add(hip);
-    part(new THREE.BoxGeometry(0.17, 0.52, 0.19), suit, 0, -0.26, 0, hip, true);
-    part(new THREE.BoxGeometry(0.18, 0.42, 0.2), 0x171d29, 0, -0.72, 0, hip);
-    part(new THREE.BoxGeometry(0.21, 0.16, 0.23), accent, 0, -0.52, 0, hip); // knee/shin accent
-    const shinGlow = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.04, 0.21), GLOW(0x53d9ff)); shinGlow.position.set(0, -0.66, 0); hip.add(shinGlow);
-    part(new THREE.BoxGeometry(0.19, 0.1, 0.3), 0xe8ecf0, 0, -0.95, 0.04, hip); // shoe
+    part(new THREE.BoxGeometry(0.17, 0.56, 0.19), suit, 0, -0.28, 0, hip, true);
+    part(new THREE.BoxGeometry(0.18, 0.46, 0.2), 0x171d29, 0, -0.77, 0, hip); // shin / boot shaft
+    part(new THREE.BoxGeometry(0.21, 0.07, 0.23), trim, 0, -0.56, 0, hip); // white knee trim band
+    const shinGlow = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.04, 0.21), GLOW(0x53d9ff)); shinGlow.position.set(0, -0.68, 0); hip.add(shinGlow);
+    part(new THREE.BoxGeometry(0.19, 0.1, 0.3), 0xe8ecf0, 0, -0.94, 0.04, hip); // shoe (white boot w/ trim above)
     return hip;
   }
   const refs = { group: g, hips, torso, head: headG, armL: arm(-1), armR: arm(1), legL: leg(-1), legR: leg(1) };
@@ -126,7 +142,7 @@ export class Player {
   takeDamage(dmg, fromPos, game) {
     if (this.iframes > 0 || game.state !== 'playing') return false;
     if (game.graceT > 0) return false; // 3s grace period after sortie: no enemy damage
-    if (this.shielding && this.trion > 0) { dmg *= 0.22; this.trion = Math.max(0, this.trion - dmg * 0.35); this.effects.burst(this.pos.clone().setY(this.pos.y + 1.2), 0x7fe8ff, 5, 2.5, 0.3, 0); audio.shieldUp(); }
+    if (this.shielding && this.trion > 0) { dmg *= 0.22; this.trion = Math.max(0, this.trion - dmg * 0.35); this.effects.burst(this.pos.clone().setY(this.pos.y + 1.2), 0xa9ffd0, 5, 2.5, 0.3, 0); audio.shieldUp(); }
     this.hp -= dmg; this.iframes = 0.45; this.combo = 0;
     this.effects.damageNumber(this.pos.clone().setY(this.pos.y + 2.1), dmg, game.camera, 'hurt');
     this.effects.burst(this.pos.clone().setY(this.pos.y + 1.1), 0xff8866, 9, 3.4, 0.45);
@@ -223,7 +239,7 @@ export class Player {
     // vertical / dash lean + idle breathing
     const targetPitch = this.dashTime > 0 ? 0.42 : (!this.onGround ? (this.vel.y > 0 ? -0.12 : 0.18) : Math.min(0.3, hSpeed * 0.02));
     m.hips.rotation.x += (targetPitch - m.hips.rotation.x) * Math.min(1, dt * 10);
-    m.hips.position.y = 0.98 + (this.onGround && hSpeed < 0.5 ? Math.sin(t * 1.7) * 0.02 : 0);
+    m.hips.position.y = 1.04 + (this.onGround && hSpeed < 0.5 ? Math.sin(t * 1.7) * 0.02 : 0);
     m.head.rotation.x = this.onGround ? 0 : THREE.MathUtils.clamp(-this.vel.y * 0.012, -0.25, 0.3);
     // iframe flicker
     this.group.visible = !(this.iframes > 0.28 && ((t * 24) | 0) % 2 === 0);
