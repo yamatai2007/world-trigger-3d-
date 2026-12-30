@@ -30,6 +30,32 @@ export class Effects {
     }
   }
   trail(pos, color = 0x66d9ff) { this.burst(pos, color, 1, 0.4, 0.28, 0); }
+  // Big, fast glowing cube shards for hit impacts (round-5 hit feel):
+  // larger instances than burst() so a hit reads as solid Trion chunks.
+  shards(pos, color = 0xffffff, count = 5, speed = 5.5) {
+    for (let i = 0; i < count; i++) {
+      if (this.active.length >= MAX_PARTICLES) break;
+      const v = new THREE.Vector3((Math.random() - .5), Math.random() * .85, (Math.random() - .5)).normalize().multiplyScalar(speed * (0.5 + Math.random() * 0.7));
+      this.active.push({ p: pos.clone(), v, life: 0.42 * (0.7 + Math.random() * 0.6), maxLife: 0.42, color: new THREE.Color(color), size: 1.35 + Math.random() * 1.1, gravity: -13 });
+    }
+  }
+  // Trion-cube dissolve for enemy deaths: chunky cubes that pop outward
+  // and drift up briefly before fading — the "body was made of cubes" look.
+  cubeDissolve(pos, color = 0xffcf3f, count = 12) {
+    for (let i = 0; i < count; i++) {
+      if (this.active.length >= MAX_PARTICLES) break;
+      const v = new THREE.Vector3((Math.random() - .5), Math.random() * .95, (Math.random() - .5)).normalize().multiplyScalar(2.1 + Math.random() * 2.6);
+      this.active.push({ p: pos.clone(), v, life: 0.85 * (0.7 + Math.random() * 0.6), maxLife: 0.85, color: new THREE.Color(color), size: 1.6 + Math.random() * 1.5, gravity: -3.2 });
+    }
+  }
+  // Tiny haptic taps (mobile only; no-op where navigator.vibrate is absent).
+  // Non-forced calls are throttled so volleys don't turn into a buzz-saw.
+  buzz(pattern, force = false) {
+    const now = performance.now();
+    if (!force && now - (this._buzzT || -1e9) < 70) return;
+    this._buzzT = now;
+    try { if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(pattern); } catch {}
+  }
   ring(pos, color = 0x9fe8ff, maxR = 3) {
     const m = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 40), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, side: THREE.DoubleSide }));
     m.position.copy(pos); m.position.y = Math.max(0.06, pos.y); m.rotation.x = -Math.PI / 2;
@@ -40,13 +66,15 @@ export class Effects {
     const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95 }));
     m.position.copy(pos); m.lookAt(pos.clone().add(dir)); m.rotateX(Math.PI / 2.4);
     this.scene.add(m); this.rings.push({ m, r: 1, maxR: 1.35, life: 0.18, fadeOnly: true });
-    const glow = new THREE.Mesh(new THREE.TorusGeometry(range * 0.66, 0.34, 6, 24, Math.PI * 0.95), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.3 }));
+    const glow = new THREE.Mesh(new THREE.TorusGeometry(range * 0.66, 0.4, 6, 24, Math.PI * 0.95), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.45 }));
     glow.position.copy(pos); glow.lookAt(pos.clone().add(dir)); glow.rotateX(Math.PI / 2.4);
     this.scene.add(glow); this.rings.push({ m: glow, r: 1, maxR: 1.4, life: 0.22, fadeOnly: true });
     const core = new THREE.Mesh(new THREE.TorusGeometry(range * 0.6, 0.05, 6, 24, Math.PI * 0.95), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 1 }));
     core.position.copy(pos); core.lookAt(pos.clone().add(dir)); core.rotateX(Math.PI / 2.4);
     this.scene.add(core); this.rings.push({ m: core, r: 1, maxR: 1.3, life: 0.13, fadeOnly: true });
-    this.burst(pos.clone().add(dir.clone().multiplyScalar(range * 0.6)), color, 8, 3, 0.35, 0);
+    const impact = pos.clone().add(dir.clone().multiplyScalar(range * 0.6));
+    this.burst(impact, color, 10, 3, 0.35, 0);
+    this.shards(impact, color, 5, 6); // bright cube shards kicked off the cut
   }
   damageNumber(worldPos, amount, camera, kind = '') {
     if (!this.layer) return;

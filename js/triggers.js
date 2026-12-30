@@ -1,7 +1,7 @@
 // triggers.js — Trigger set with faithful patterns + 3-stage normal combos,
 // per-trigger skills, and a Burst (Full Attack). Projectiles & melee resolved here.
 import * as THREE from 'three';
-import { audio } from './audio.js?v=4';
+import { audio } from './audio.js?v=5';
 
 export const TRIGGERS = [
   { id: 'asteroid', name: 'アステロイド', key: '1', cost: 4, color: 0x66d9ff, kind: 'shot' },
@@ -15,7 +15,7 @@ export class TriggerSystem {
   constructor(scene, player, effects, game) {
     this.scene = scene; this.player = player; this.effects = effects; this.game = game;
     this.current = 0; this.atkCd = 0; this.comboStage = 0; this.comboWindow = 0;
-    this.skillCd = 0; this.projectiles = []; this.melees = [];
+    this.skillCd = 0; this.skillCdMax = 6; this.projectiles = []; this.melees = [];
     this.buildWeaponMeshes();
     // Shield visual (playtest defect: tapping shield showed nothing).
     // Rebuilt as an unmissable group: a hexagonal barrier wall in front of
@@ -59,9 +59,19 @@ export class TriggerSystem {
     return best ? { e: best, d: bd } : null;
   }
   faceTarget(t) { const p = this.player; p.yaw = Math.atan2(t.e.pos.x - p.pos.x, t.e.pos.z - p.pos.z); }
+  // Lock-on (round-5): when game.lockTarget is set, it wins over the
+  // nearest-enemy assist (with a little range slack so a locked target at
+  // the edge of acquisition range still gets homed on).
+  assistTarget(enemies, maxDist) {
+    const lt = this.game.lockTarget;
+    if (lt && lt.alive) { const d = lt.pos.distanceTo(this.player.pos); if (d <= maxDist + 8) return { e: lt, d }; }
+    return this.nearest(enemies, maxDist);
+  }
   aimDir(enemies) {
     // soft aim assist: nearest enemy within 26 and in front-ish, else facing dir
     const p = this.player, origin = p.pos.clone().setY(p.pos.y + 1.35);
+    const lt = this.game.lockTarget;
+    if (lt && lt.alive) return lt.pos.clone().setY(lt.pos.y + lt.aimHeight).sub(origin).normalize();
     let best = null, bestScore = 1e9;
     for (const e of enemies) { if (!e.alive) continue; const d = e.pos.distanceTo(p.pos); if (d > 30) continue; const s = d - (e.isBoss ? 6 : 0); if (s < bestScore) { bestScore = s; best = e; } }
     if (best) return best.pos.clone().setY(best.pos.y + best.aimHeight).sub(origin).normalize();
@@ -80,8 +90,8 @@ export class TriggerSystem {
     const stage = this.comboStage; this.comboStage = (this.comboStage + 1) % 3; this.comboWindow = 0.9;
     const mult = COMBO_MULT[stage];
     p.attackPose = 1; p.attackSide = stage === 1 ? -1 : 1;
-    // strong aim assist: face the nearest enemy; melee lunges a step toward it
-    const assist = this.nearest(enemies, def.kind === 'shot' ? 34 : 18);
+    // strong aim assist: face the locked-on (or nearest) enemy; melee lunges a step toward it
+    const assist = this.assistTarget(enemies, def.kind === 'shot' ? 34 : 18);
     if (assist) this.faceTarget(assist);
     const dir = this.aimDir(enemies), origin = p.pos.clone().setY(p.pos.y + 1.35);
     if (assist && def.kind !== 'shot') {
@@ -112,7 +122,7 @@ export class TriggerSystem {
   skill(enemies) {
     const p = this.player, def = this.def;
     if (this.skillCd > 0 || !p.spendTrion(18)) return;
-    this.skillCd = 6; const sk = this.nearest(enemies, 34); if (sk) this.faceTarget(sk);
+    this.skillCd = this.skillCdMax; const sk = this.assistTarget(enemies, 34); if (sk) this.faceTarget(sk);
     const dir = this.aimDir(enemies), origin = p.pos.clone().setY(p.pos.y + 1.35);
     p.attackPose = 1; p.attackSide = 1;
     if (def.id === 'asteroid') { // Hound: homing volley

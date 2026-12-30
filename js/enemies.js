@@ -1,8 +1,8 @@
 // enemies.js — Procedural Trion soldiers with distinct silhouettes + AI.
 // Marmod (burrow melee) / Bamster (charge) / Ilgar (flying bomber) / Rabbit (boss).
 import * as THREE from 'three';
-import { audio } from './audio.js?v=4';
-import { groundHeightAt } from './world.js?v=4';
+import { audio } from './audio.js?v=5';
+import { groundHeightAt } from './world.js?v=5';
 
 let NEXT_ID = 1;
 const _grad = (() => { const t = new THREE.DataTexture(new Uint8Array([100, 165, 225, 255]), 4, 1, THREE.RedFormat); t.minFilter = t.magFilter = THREE.NearestFilter; t.needsUpdate = true; return t; })();
@@ -10,6 +10,23 @@ const M = c => new THREE.MeshToonMaterial({ color: c, gradientMap: _grad });
 function ol(mesh, sc = 1.05) { const o = new THREE.Mesh(mesh.geometry, new THREE.MeshBasicMaterial({ color: 0x0a1018, side: THREE.BackSide })); o.scale.setScalar(sc); mesh.add(o); return mesh; }
 function bx(w, h, d, c, x, y, z, parent) { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), M(c)); m.position.set(x, y, z); m.castShadow = true; parent.add(m); return m; }
 function sph(r, c, x, y, z, parent, w = 10, h = 8) { const m = new THREE.Mesh(new THREE.SphereGeometry(r, w, h), M(c)); m.position.set(x, y, z); m.castShadow = true; parent.add(m); return m; }
+// Fresnel rim shell (round-5 graphics): a slightly larger BackSide copy of
+// each outlined main part, additive shader — glows only near the silhouette
+// so Trion soldiers pop against the city, anime-style. One shared material.
+function rimMaterial(color) {
+  return new THREE.ShaderMaterial({
+    uniforms: { c: { value: new THREE.Color(color) } },
+    vertexShader: 'varying vec3 vN; varying vec3 vV; void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }',
+    fragmentShader: 'uniform vec3 c; varying vec3 vN; varying vec3 vV; void main(){ float f = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 3.0); gl_FragColor = vec4(c, f * 0.85); }',
+    transparent: true, blending: THREE.AdditiveBlending, side: THREE.BackSide, depthWrite: false,
+  });
+}
+function addRimShells(group, color) {
+  const mat = rimMaterial(color);
+  const targets = [];
+  group.traverse(o => { if (o.isMesh && o.children.some(ch => ch.isMesh && ch.material && ch.material.side === THREE.BackSide)) targets.push(o); });
+  for (const m of targets) { const sh = new THREE.Mesh(m.geometry, mat); sh.scale.setScalar(1.07); m.add(sh); }
+}
 
 export class Enemy {
   constructor(scene, type, pos) {
@@ -32,6 +49,12 @@ export class Enemy {
     Object.assign(this, { maxHp: stats.hp, hp: stats.hp, speed: stats.speed, dmg: stats.dmg, radius: stats.radius, aimHeight: stats.aim, score: stats.score });
     this.isBoss = type === 'rabbit'; this.flyY = type === 'ilgar' ? 8 + Math.random() * 3 : 0;
     this.buildModel();
+    // Trion-cube spawn-in (round-5): the body assembles from cubes over
+    // ~0.6s (scale-up + cube sparks) and does not act during it. Spawns
+    // happen inside the 3s grace window (or far away, for the boss), so
+    // AI timing vs. the verified sim is unchanged.
+    this.spawnT = 0.6; this.spawnFxT = 0;
+    this.group.scale.setScalar(0.25);
   }
   buildModel() {
     const g = this.group, dark = 0x2c313a, shell = 0x49505c, eye = new THREE.MeshBasicMaterial({ color: 0xffcf3f });
@@ -107,6 +130,7 @@ export class Enemy {
     this.hpSprite.visible = false;
     this.hpSprite.position.y = this.type === 'ilgar' ? 1.4 : this.type === 'bamster' ? 3.6 : this.type === 'rabbit' ? 4.4 : 1.8;
     g.add(this.hpSprite); this.drawHp();
+    addRimShells(g, this.isBoss ? 0xff6040 : 0xffcf3f); // gold rim (red for the Rabbit)
   }
   drawHp() {
     const c = this.hpCtx; c.clearRect(0, 0, 96, 12);
@@ -120,7 +144,10 @@ export class Enemy {
     this.hp -= dmg; this.flash = 0.09; this.drawHp();
     game.onPlayerHitEnemy(this, dmg, crit);
     game.effects.damageNumber(this.pos.clone().setY(this.pos.y + this.aimHeight + 0.8), dmg, game.camera, crit ? 'crit' : '');
-    game.effects.burst(this.pos.clone().setY(this.pos.y + this.aimHeight), 0xffcf3f, crit ? 10 : 5, 3, 0.4);
+    const hitPos = this.pos.clone().setY(this.pos.y + this.aimHeight);
+    game.effects.burst(hitPos, 0xffcf3f, crit ? 10 : 5, 3, 0.4);
+    game.effects.shards(hitPos, crit ? 0xffd94d : 0xffe9b0, crit ? 7 : 4); // chunky cube shards on impact
+    game.effects.buzz(10); // haptic tick on a landed hit (throttled inside)
     audio.hit();
     if (this.type !== 'bamster' && !this.isBoss) { this.vel.x += dir.x * kb; this.vel.z += dir.z * kb; }
     else if (this.isBoss) { this.vel.x += dir.x * kb * 0.25; this.vel.z += dir.z * kb * 0.25; }
@@ -130,16 +157,35 @@ export class Enemy {
   die(game) {
     this.alive = false;
     game.attackers?.delete(this.id);
-    game.effects.burst(this.pos.clone().setY(this.pos.y + this.aimHeight), 0x9fe8ff, this.isBoss ? 70 : 30, this.isBoss ? 8 : 5.5, 0.95);
-    game.effects.burst(this.pos.clone().setY(this.pos.y + this.aimHeight), 0xffcf3f, 18, 4, 0.7);
+    // Death = the Trion body loses cohesion and dissolves into cubes:
+    // a fast spark burst plus slow, chunky gold/blue cubes drifting apart.
+    const center = this.pos.clone().setY(this.pos.y + this.aimHeight);
+    game.effects.burst(center, 0x9fe8ff, this.isBoss ? 46 : 20, this.isBoss ? 8 : 5.5, 0.95);
+    game.effects.cubeDissolve(center, 0xffcf3f, this.isBoss ? 22 : 12);
+    game.effects.cubeDissolve(center, 0x9fe8ff, this.isBoss ? 10 : 5);
     game.effects.ring(this.pos, 0x9fe8ff, this.isBoss ? 7 : 3);
     game.effects.addHitstop(this.isBoss ? 0.22 : 0.07); game.effects.addShake(this.isBoss ? 0.6 : 0.2);
+    game.effects.buzz(20, true); // kill confirmation tap
     audio.shatter(); if (this.isBoss) audio.explosion();
     game.onEnemyKilled(this);
     this.scene.remove(this.group);
   }
   update(dt, game) {
     if (!this.alive) return;
+    // Spawn-in: assemble from Trion cubes over 0.6s; no AI while forming.
+    if (this.spawnT > 0) {
+      this.spawnT -= dt;
+      const k = THREE.MathUtils.clamp(1 - this.spawnT / 0.6, 0, 1);
+      const ease = 1 - Math.pow(1 - k, 3);
+      this.group.scale.setScalar(0.25 + 0.75 * ease);
+      this.spawnFxT -= dt;
+      if (this.spawnFxT <= 0 && game.effects) {
+        this.spawnFxT = 0.12;
+        game.effects.burst(this.pos.clone().setY(this.pos.y + this.aimHeight + 0.4), 0xffcf3f, 3, 2.2, 0.45, -1.5);
+      }
+      if (this.spawnT <= 0) this.group.scale.setScalar(1);
+      return;
+    }
     const player = game.player, p = this.pos;
     this.stateT -= dt;
     if (this.modeT > 0) this.modeT -= dt;

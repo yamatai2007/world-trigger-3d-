@@ -2,8 +2,8 @@
 // parts are pivot groups animated in code: idle / run / dash lean / jump / attack poses.
 // Toon Lambert materials + BackSide outline shells on main parts.
 import * as THREE from 'three';
-import { groundHeightAt, collidesAt, WORLD_SIZE } from './world.js?v=4';
-import { audio } from './audio.js?v=4';
+import { groundHeightAt, collidesAt, WORLD_SIZE } from './world.js?v=5';
+import { audio } from './audio.js?v=5';
 
 const _grad = (() => { const t = new THREE.DataTexture(new Uint8Array([100, 165, 225, 255]), 4, 1, THREE.RedFormat); t.minFilter = t.magFilter = THREE.NearestFilter; t.needsUpdate = true; return t; })();
 const M = (c, o = {}) => new THREE.MeshToonMaterial({ color: c, gradientMap: _grad, ...o });
@@ -81,6 +81,19 @@ export function buildAgentModel() {
   }
   const refs = { group: g, hips, torso, head: headG, armL: arm(-1), armR: arm(1), legL: leg(-1), legR: leg(1) };
   g.traverse(o => { if (o.isMesh) o.castShadow = true; });
+  // Fresnel rim shells (round-5): additive BackSide copies of the outlined
+  // main parts, glowing cyan only at the silhouette — the agent pops
+  // against the city like in anime key art. Added after the shadow pass so
+  // the shells themselves never cast.
+  const rimMat = new THREE.ShaderMaterial({
+    uniforms: { c: { value: new THREE.Color(0x53d9ff) } },
+    vertexShader: 'varying vec3 vN; varying vec3 vV; void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }',
+    fragmentShader: 'uniform vec3 c; varying vec3 vN; varying vec3 vV; void main(){ float f = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 3.0); gl_FragColor = vec4(c, f * 0.8); }',
+    transparent: true, blending: THREE.AdditiveBlending, side: THREE.BackSide, depthWrite: false,
+  });
+  const rimTargets = [];
+  g.traverse(o => { if (o.isMesh && o.children.some(ch => ch.isMesh && ch.material && ch.material.side === THREE.BackSide)) rimTargets.push(o); });
+  for (const m of rimTargets) { const sh = new THREE.Mesh(m.geometry, rimMat); sh.scale.setScalar(1.07); m.add(sh); }
   return refs;
 }
 
@@ -118,6 +131,8 @@ export class Player {
     this.effects.damageNumber(this.pos.clone().setY(this.pos.y + 2.1), dmg, game.camera, 'hurt');
     this.effects.burst(this.pos.clone().setY(this.pos.y + 1.1), 0xff8866, 9, 3.4, 0.45);
     this.effects.addShake(0.22); audio.hurt();
+    this.effects.buzz(30, true); // hurt thump (mobile haptics)
+    if (fromPos && game.ui?.showDamageDir) game.ui.showDamageDir(fromPos, game); // red edge chevron toward the attacker
     if (fromPos) { const kb = this.pos.clone().sub(fromPos); kb.y = 0; kb.normalize().multiplyScalar(5.5); this.vel.x += kb.x; this.vel.z += kb.z; }
     if (this.hp <= 0) { this.hp = 0; game.bailOut(false); }
     return true;

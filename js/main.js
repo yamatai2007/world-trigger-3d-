@@ -1,13 +1,13 @@
 // main.js — game glue: renderer/camera, input (PC + touch, any orientation),
 // mission phases, hostile projectiles, bail out, hitstop/slow-mo timescale.
 import * as THREE from 'three';
-import { buildWorld, BOSS_POS, groundHeightAt, collidesAt, camBlockedAt } from './world.js?v=4';
-import { Player } from './player.js?v=4';
-import { TriggerSystem } from './triggers.js?v=4';
-import { spawnWave, spawnBoss } from './enemies.js?v=4';
-import { Effects } from './effects.js?v=4';
-import { UI } from './ui.js?v=4';
-import { audio } from './audio.js?v=4';
+import { buildWorld, BOSS_POS, groundHeightAt, collidesAt, camBlockedAt } from './world.js?v=5';
+import { Player } from './player.js?v=5';
+import { TriggerSystem } from './triggers.js?v=5';
+import { spawnWave, spawnBoss } from './enemies.js?v=5';
+import { Effects } from './effects.js?v=5';
+import { UI } from './ui.js?v=5';
+import { audio } from './audio.js?v=5';
 
 const canvas = document.getElementById('game-canvas');
 const quality = () => (document.querySelector('input[name="quality"]:checked')?.value || 'high');
@@ -30,6 +30,7 @@ const game = {
   state: 'title', phase: 'soldiers', camYaw: Math.PI, score: 0, kills: 0, targetKills: 12,
   elapsed: 0, damageTaken: 0, enemies: [], boss: null, hostile: [],
   graceT: 0, attackers: new Set(), // grace period timer + engagement-token holders
+  lockTarget: null, // lock-on target (round-5); attacks home to it, camera softly tracks it
   camera, scene,
   onPlayerHitEnemy(e, dmg) { this.score += Math.round(dmg); this.player.registerHit(dmg); },
   onEnemyKilled(e) {
@@ -55,6 +56,8 @@ const game = {
     const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 30, 14, 1, true), new THREE.MeshBasicMaterial({ color: 0x9fe8ff, transparent: true, opacity: 0.55, side: THREE.DoubleSide }));
     pillar.position.copy(this.player.pos).y += 15; scene.add(pillar);
     this.effects.ring(this.player.pos, 0x9fe8ff, 3);
+    this.effects.burst(this.player.pos.clone().setY(this.player.pos.y + 1.1), 0x9fe8ff, 16, 3.5, 0.9, 3); // Trion cube sparks rising with the pillar
+    this.effects.cubeDissolve(this.player.pos.clone().setY(this.player.pos.y + 1.1), 0x53d9ff, 8);
     setTimeout(() => this.ui.showEnd(false, this), 700);
   },
   finish(clear) { if (this.state !== 'playing') return; this.state = 'ended'; document.getElementById('touch-controls').classList.add('hidden'); this.ui.showEnd(clear, this); },
@@ -81,9 +84,11 @@ const input = { x: 0, z: 0, sprint: false };
 const keys = {};
 let attackHeld = false, shieldHeld = false;
 addEventListener('keydown', e => {
+  if (e.code === 'Tab') e.preventDefault(); // Tab is lock-on: never move focus
   if (e.repeat) return; keys[e.code] = true;
   if (game.state !== 'playing') return;
   const p = game.player, t = game.triggers;
+  if (e.code === 'Tab' || e.code === 'KeyQ') { toggleLockOn(); return; }
   if (e.code === 'Space') { e.preventDefault(); p.jump(); }
   if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') p.tryDash(currentMoveDir());
   if (e.code === 'KeyJ') attackHeld = true;
@@ -109,7 +114,7 @@ function pollKeys() {
   input.x = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0) + joy.x;
   input.z = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0) + joy.z;
   const l = Math.hypot(input.x, input.z); if (l > 1) { input.x /= l; input.z /= l; }
-  input.sprint = !!keys.KeyW && !!keys.ShiftLeft && false; // sprint reserved; dash covers burst speed
+  input.sprint = !!joy.sprint; // joystick pushed to its edge = sprint (round-5); keyboard keeps dash on Shift
 }
 // camera: manual drag OR auto-follow behind the player (drag is optional)
 let camYaw = Math.PI, camPitch = 0.32, dragging = false, lastPX = 0, lastPY = 0, lastDragT = -10;
@@ -130,7 +135,7 @@ document.addEventListener('gesturestart', e => e.preventDefault());
 function perfNow() { return performance.now() / 1000; }
 
 // ---- dynamic-origin joystick: appears where the left thumb lands ----
-const joy = { x: 0, z: 0, tx: 0, tz: 0 };
+const joy = { x: 0, z: 0, tx: 0, tz: 0, sprint: false };
 const joyZone = document.getElementById('joy-zone'), joyBase = document.getElementById('joy-base'), joyKnob = document.getElementById('joy-knob');
 let joyId = null, joyCX = 0, joyCY = 0;
 const JOY_R = 62, JOY_DEAD = 0.16;
@@ -142,10 +147,13 @@ joyZone.addEventListener('pointerdown', e => {
   joyZone.setPointerCapture(joyId); e.preventDefault();
 });
 joyZone.addEventListener('pointermove', e => { if (e.pointerId === joyId) moveJoy(e); });
-const joyEnd = e => { if (e.pointerId !== joyId) return; joyId = null; joy.tx = joy.tz = 0; joyBase.classList.remove('active'); };
+const joyEnd = e => { if (e.pointerId !== joyId) return; joyId = null; joy.tx = joy.tz = 0; joy.sprint = false; joyKnob.classList.remove('sprint'); joyBase.classList.remove('active'); };
 joyZone.addEventListener('pointerup', joyEnd); joyZone.addEventListener('pointercancel', joyEnd);
 function moveJoy(e) {
   let dx = (e.clientX - joyCX) / JOY_R, dy = (e.clientY - joyCY) / JOY_R;
+  const rawM = Math.hypot(dx, dy); // unclamped magnitude: past the rim = sprint
+  joy.sprint = rawM > 0.92;
+  joyKnob.classList.toggle('sprint', joy.sprint);
   const l = Math.hypot(dx, dy); if (l > 1) { dx /= l; dy /= l; }
   const m = Math.hypot(dx, dy);
   if (m < JOY_DEAD) { joy.tx = 0; joy.tz = 0; } else { const sc = (m - JOY_DEAD) / (1 - JOY_DEAD) / (m || 1); joy.tx = dx * sc; joy.tz = -dy * sc; }
@@ -167,18 +175,36 @@ canvas.addEventListener('pointerup', camTouchEnd); canvas.addEventListener('poin
 
 function bindHold(id, down, up) {
   const el = document.getElementById(id);
-  el.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); try { el.setPointerCapture(e.pointerId); } catch {} down(); });
-  if (up) { el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up); el.addEventListener('lostpointercapture', up); }
+  // .pressed gives tactile scale feedback even while pointer capture keeps
+  // the finger tracked outside the button (where :active stops applying).
+  const release = e => { el.classList.remove('pressed'); if (up) up(e); };
+  el.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); el.classList.add('pressed'); try { el.setPointerCapture(e.pointerId); } catch {} down(); });
+  if (up) { el.addEventListener('pointerup', release); el.addEventListener('pointercancel', release); el.addEventListener('lostpointercapture', release); }
+  else { const off = () => el.classList.remove('pressed'); el.addEventListener('pointerup', off); el.addEventListener('pointercancel', off); el.addEventListener('lostpointercapture', off); }
   el.addEventListener('contextmenu', e => e.preventDefault());
+}
+// Lock-on (round-5): nearest enemy within 25m gets marked; attacks home
+// to it (triggers.assistTarget/aimDir) and the camera softly tracks it.
+// Tapping again, target death, or drifting past 35m clears it.
+function toggleLockOn() {
+  if (game.state !== 'playing') return;
+  if (game.lockTarget) { game.lockTarget = null; ui.centerMsg('ロックオン解除', 700); return; }
+  const t = game.triggers.nearest(game.enemies, 25);
+  if (t) { game.lockTarget = t.e; ui.centerMsg('ロックオン！', 800); audio.switchTrig(); }
+  else ui.centerMsg('近くに敵がいない', 800);
 }
 bindHold('btn-attack', () => attackHeld = true, () => attackHeld = false);
 bindHold('btn-jump', () => game.state === 'playing' && game.player.jump());
 bindHold('btn-dash', () => game.state === 'playing' && game.player.tryDash(currentMoveDir()));
 bindHold('btn-switch', () => game.state === 'playing' && game.triggers.cycle());
 bindHold('btn-shield', () => shieldHeld = true, () => shieldHeld = false);
+bindHold('btn-lock', () => toggleLockOn());
 bindHold('btn-bail', () => game.state === 'playing' && game.bailOut(true));
 bindHold('btn-skill', () => game.state === 'playing' && game.triggers.skill(game.enemies));
 bindHold('btn-burst', () => game.state === 'playing' && game.triggers.burst(game.enemies));
+// Lock-on marker: a spinning gold diamond hovering over the target.
+const lockMarker = new THREE.Mesh(new THREE.OctahedronGeometry(0.3), new THREE.MeshBasicMaterial({ color: 0xffd94d }));
+lockMarker.visible = false; scene.add(lockMarker);
 // Touch controls stay hidden until the mission starts, so the joystick zone
 // can never sit over the title/end overlays and eat the first tap.
 
@@ -226,7 +252,7 @@ document.getElementById('retry-btn').addEventListener('click', () => {
     game.hostile = [];
     game.triggers.clearField();
     game.score = 0; game.kills = 0; game.elapsed = 0; game.damageTaken = 0; game.phase = 'soldiers';
-    game.attackers = new Set();
+    game.attackers = new Set(); game.lockTarget = null;
     game.player.reset(new THREE.Vector3(0, 0, 14));
     prevHp = 100; camYaw = Math.PI; camPitch = 0.32; camPos.set(0, 4, 24);
     hint.step = 0; hint.t = 0; hint.done = false;
@@ -256,7 +282,7 @@ function startMission() {
   game.state = 'playing'; game.enemies = spawnWave(scene);
   game.targetKills = game.enemies.length;
   game.graceT = 3; // 3 seconds: enemies approach but cannot damage the player
-  game.attackers = new Set();
+  game.attackers = new Set(); game.lockTarget = null;
   if (matchMedia('(pointer: coarse)').matches) document.getElementById('touch-controls').classList.remove('hidden');
   ui.showHud(); ui.centerMsg('トリガーオン！', 1500);
   ui.setHint('① 左側を触って移動しよう');
@@ -288,6 +314,7 @@ function animate() {
     game.triggers.update(dt, game.enemies);
     for (const e of game.enemies) e.update(dt, game);
     game.enemies = game.enemies.filter(e => e.alive || e.isBoss === false ? e.alive : false);
+    if (game.lockTarget && (!game.lockTarget.alive || game.lockTarget.pos.distanceTo(game.player.pos) > 35)) game.lockTarget = null; // lock drops on death / out of range
     // hostile projectiles
     for (let i = game.hostile.length - 1; i >= 0; i--) {
       const h = game.hostile[i]; h.life -= dt; h.mesh.position.addScaledVector(h.vel, dt);
@@ -331,9 +358,20 @@ function animate() {
     const p = game.player.pos, pl = game.player;
     const active = game.state === 'playing' && (Math.hypot(pl.vel.x, pl.vel.z) > 2.2 || attackHeld);
     if (active && perfNow() - lastDragT > 1.2) {
-      let dy = pl.yaw - camYaw; while (dy > Math.PI) dy -= Math.PI * 2; while (dy < -Math.PI) dy += Math.PI * 2;
-      camYaw += dy * Math.min(1, rawDt * 2.1);
+      // With lock-on, the camera softly yaws toward the target instead of
+      // settling behind the player (faster lerp: tracking beats framing).
+      const lt = game.lockTarget && game.lockTarget.alive ? game.lockTarget : null;
+      const targetYaw = lt ? Math.atan2(lt.pos.x - p.x, lt.pos.z - p.z) : pl.yaw;
+      let dy = targetYaw - camYaw; while (dy > Math.PI) dy -= Math.PI * 2; while (dy < -Math.PI) dy += Math.PI * 2;
+      camYaw += dy * Math.min(1, rawDt * (lt ? 3.0 : 2.1));
       camPitch += (0.30 - camPitch) * Math.min(1, rawDt * 1.1);
+    }
+    // Lock-on diamond marker: hover + spin above the target.
+    const lt2 = game.lockTarget && game.lockTarget.alive && game.state === 'playing' ? game.lockTarget : null;
+    lockMarker.visible = !!lt2;
+    if (lt2) {
+      lockMarker.position.set(lt2.pos.x, lt2.pos.y + lt2.aimHeight + 1.8 + Math.sin(perfNow() * 5) * 0.16, lt2.pos.z);
+      lockMarker.rotation.y += rawDt * 3.2;
     }
     game.camYaw = camYaw;
     let cx = 0, cz = 0, cy = 0;

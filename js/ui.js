@@ -1,5 +1,5 @@
 // ui.js — HUD updates, minimap, trigger slots, skill icons, messages, end screens.
-import { TRIGGERS } from './triggers.js?v=4';
+import { TRIGGERS } from './triggers.js?v=5';
 
 export class UI {
   constructor() {
@@ -14,6 +14,7 @@ export class UI {
     this.skillIcons = this.el('skill-icons');
     this.minimap = this.el('minimap').getContext('2d');
     this.nav = this.el('nav-marker'); this.navArrow = this.el('nav-arrow'); this.navText = this.el('nav-text');
+    this.dmgDir = this.el('dmg-dir'); this.dmgDirTimer = null;
     this.hintEl = this.el('hint');
     this.buildSlots(); this.buildSkillIcons();
     this.msgTimer = null;
@@ -67,6 +68,23 @@ export class UI {
     this.navArrow.style.transform = `rotate(${Math.atan2(dy, dx) + Math.PI / 2}rad)`;
     this.navText.textContent = dist < 7 ? `${label} が近い！` : `${label} ${Math.round(dist)}m`;
   }
+  // Damage-direction indicator (round-5): a red chevron on a ring around
+  // screen center, rotated toward the damage source relative to the
+  // camera. Forward = up; +angle rotates clockwise toward screen-right,
+  // matching world right = (-cosYaw, sinYaw) vs forward = (sinYaw, cosYaw).
+  showDamageDir(fromPos, game) {
+    if (!this.dmgDir || !fromPos || !game.player) return;
+    const p = game.player.pos;
+    const dx = fromPos.x - p.x, dz = fromPos.z - p.z;
+    const len = Math.hypot(dx, dz); if (len < 0.01) return;
+    const yaw = game.camYaw ?? Math.PI;
+    const f = (dx * Math.sin(yaw) + dz * Math.cos(yaw)) / len;
+    const r = (dx * -Math.cos(yaw) + dz * Math.sin(yaw)) / len;
+    this.dmgDir.style.transform = `rotate(${Math.atan2(r, f)}rad)`;
+    this.dmgDir.style.opacity = '1';
+    clearTimeout(this.dmgDirTimer);
+    this.dmgDirTimer = setTimeout(() => { this.dmgDir.style.opacity = '0'; }, 800); // ~0.8s on screen, then CSS fade
+  }
   centerMsg(text, ms = 1400) {
     this.center.textContent = text; this.center.classList.remove('hidden');
     clearTimeout(this.msgTimer); this.msgTimer = setTimeout(() => this.center.classList.add('hidden'), ms);
@@ -81,6 +99,14 @@ export class UI {
     this.skBurst?.classList.toggle('ready', p.burst >= 100);
     document.getElementById('btn-burst')?.classList.toggle('ready', p.burst >= 100);
     document.getElementById('btn-shield')?.classList.toggle('on', !!p.shielding);
+    document.getElementById('btn-lock')?.classList.toggle('on', !!game.lockTarget);
+    // Radial cooldown/gauge sweeps on the touch buttons (round-5): the
+    // skill button's dark wedge shrinks as its cooldown runs out; the
+    // burst button's wedge is the UN-filled part of the burst gauge.
+    const skBtn = document.getElementById('btn-skill');
+    if (skBtn) skBtn.style.setProperty('--cd', Math.max(0, Math.min(1, game.triggers.skillCd / (game.triggers.skillCdMax || 6))).toFixed(3));
+    const buBtn = document.getElementById('btn-burst');
+    if (buBtn) buBtn.style.setProperty('--cd', Math.max(0, 1 - p.burst / 100).toFixed(3));
     this.vignette.classList.toggle('lowhp', p.hp < 30 && game.state === 'playing');
     this.comboEl.classList.toggle('hidden', p.combo < 2); this.comboCount.textContent = p.combo;
     this.score.textContent = game.score;

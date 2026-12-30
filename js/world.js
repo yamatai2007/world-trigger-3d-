@@ -59,8 +59,30 @@ export function buildWorld(scene, quality) {
   // Sun disc + clouds (fake sky interest)
   const sunDisc = new THREE.Mesh(new THREE.CircleGeometry(9, 24), new THREE.MeshBasicMaterial({ color: 0xfff2c4, fog: false }));
   sunDisc.position.set(150, 150, 90); sunDisc.lookAt(0, 0, 0); world.add(sunDisc);
-  const cloudMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.75, fog: false });
-  for (let i = 0; i < 14; i++) { const c = new THREE.Mesh(new THREE.SphereGeometry(6 + Math.random() * 8, 8, 6), cloudMat); c.scale.y = 0.32; c.position.set((Math.random() - .5) * 380, 62 + Math.random() * 26, (Math.random() - .5) * 380); world.add(c); }
+  // Soft billboard clouds (round-5): canvas-painted puff sprites that
+  // drift slowly across the sky (userData.update wraps them around).
+  const cloudTex = (() => {
+    const cv = document.createElement('canvas'); cv.width = 256; cv.height = 128;
+    const c = cv.getContext('2d');
+    for (let i = 0; i < 16; i++) {
+      const x = 34 + Math.random() * 188, y = 48 + Math.random() * 36, r = 20 + Math.random() * 30;
+      const gr = c.createRadialGradient(x, y, 0, x, y, r);
+      gr.addColorStop(0, 'rgba(255,255,255,.55)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+      c.fillStyle = gr; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill();
+    }
+    const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
+  })();
+  const cloudMat = new THREE.SpriteMaterial({ map: cloudTex, transparent: true, opacity: 0.85, depthWrite: false, fog: false });
+  const clouds = [];
+  for (let i = 0; i < 10; i++) {
+    const s = new THREE.Sprite(cloudMat);
+    const w = 48 + Math.random() * 40;
+    s.scale.set(w, w * 0.36, 1);
+    s.position.set((Math.random() - .5) * 400, 58 + Math.random() * 30, (Math.random() - .5) * 400);
+    s.userData.bx = s.position.x; s.userData.sp = 0.5 + Math.random() * 0.8; // drift speed (units/s)
+    world.add(s); clouds.push(s);
+  }
+  world.userData.clouds = clouds;
 
   // Ground: asphalt-ish with slightly reflective sheen plane + grass margins
   const asphaltTex = noiseTexture('#596068', ['#454b52', '#6d757e', '#3c4148', '#7b838c']); asphaltTex.repeat.set(26, 26);
@@ -199,6 +221,7 @@ export function buildWorld(scene, quality) {
     emblem.rotation.z = t * 0.4;
     if (world.userData.beacon) world.userData.beacon.visible = (t % 1.4) < 0.9; // aviation beacon blink
     if (world.userData.fountain) world.userData.fountain.material.opacity = 0.82 + Math.sin(t * 2.2) * 0.08;
+    if (world.userData.clouds) for (const cl of world.userData.clouds) cl.position.x = ((cl.userData.bx + t * cl.userData.sp + 230) % 460) - 230; // slow drift, wrapped
   };
   return world;
 }
