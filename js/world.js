@@ -281,6 +281,47 @@ export function buildWorld(scene, quality) {
     box(0.4, 2.2, 0.4, 0x6b4a2e, x, 1.1, z, world, false);
     const leaf = new THREE.Mesh(new THREE.SphereGeometry(1.9, 8, 6), toon(0x3f7040)); leaf.position.set(x, 3.6, z); leaf.castShadow = true; world.add(leaf);
   }
+  // Town density (round-10): parked cars + a street-tree row along the
+  // central streets. Placed AFTER every rnd() consumer above, so the
+  // seeded building layout is untouched; positions were verified against
+  // the real collider set (probe: no overlap with buildings/HQ/poles).
+  // Geometries/materials are shared — 19 cars x 6 meshes + 14 trees x 3.
+  {
+    const carBodyGeo = new THREE.BoxGeometry(1.8, 0.55, 4.3);
+    const carCabinGeo = new THREE.BoxGeometry(1.6, 0.5, 2.1);
+    const carWheelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.24, 10);
+    const carGlassMat = toon(0x27384a), carWheelMat = toon(0x1c1f24);
+    const carMats = [0xc23b2e, 0x2e5fc2, 0xd8d8d8, 0x3a3f45, 0xe0a52e].map(c => toon(c));
+    const addCar = (x, z, alongX, ci) => {
+      const g = new THREE.Group(); g.position.set(x, 0, z); if (alongX) g.rotation.y = Math.PI / 2;
+      const body = new THREE.Mesh(carBodyGeo, carMats[ci % carMats.length]); body.position.y = 0.58; body.castShadow = true; g.add(body);
+      const cabin = new THREE.Mesh(carCabinGeo, carGlassMat); cabin.position.set(0, 1.08, -0.2); cabin.castShadow = true; g.add(cabin);
+      for (const [wx, wz] of [[-0.85, 1.45], [0.85, 1.45], [-0.85, -1.45], [0.85, -1.45]]) {
+        const w = new THREE.Mesh(carWheelGeo, carWheelMat); w.rotation.z = Math.PI / 2; w.position.set(wx, 0.34, wz); g.add(w);
+      }
+      world.add(g);
+      const hx = alongX ? 2.15 : 0.9, hz = alongX ? 0.9 : 2.15;
+      colliders.push({ minX: x - hx, maxX: x + hx, minZ: z - hz, maxZ: z + hz, height: 1.05 });
+    };
+    let ci = 0;
+    for (const sx of [-2.9, 2.9]) for (const cz of [-44, 2, 40, 68]) addCar(sx, cz, false, ci++);
+    for (const cz of [-10]) addCar(-2.9, cz, false, ci++);
+    for (const cx of [-41, -12, 13, 41, 70]) addCar(cx, 25.1, true, ci++);
+    for (const cx of [-42, -14, 12, 42, 70]) addCar(cx, -25.1, true, ci++);
+    // Street trees: a deliberate row flanking the central street
+    // (interleaved with the pole line at x=+-5.4), trunk colliders.
+    const trunkGeo = new THREE.BoxGeometry(0.42, 2.6, 0.42);
+    const trunkMat = toon(0x6b4a2e);
+    const canopyGeo = new THREE.SphereGeometry(1.9, 8, 6), canopy2Geo = new THREE.SphereGeometry(1.3, 8, 6);
+    const leafMat = toon(0x3f7040), leafMat2 = toon(0x4c8148);
+    const addTree = (x, z) => {
+      const tr = new THREE.Mesh(trunkGeo, trunkMat); tr.position.set(x, 1.3, z); tr.castShadow = true; world.add(tr);
+      const c1 = new THREE.Mesh(canopyGeo, leafMat); c1.position.set(x, 3.9, z); c1.castShadow = true; world.add(c1);
+      const c2 = new THREE.Mesh(canopy2Geo, leafMat2); c2.position.set(x + 0.8, 3.1, z + 0.5); world.add(c2);
+      colliders.push({ minX: x - 0.26, maxX: x + 0.26, minZ: z - 0.26, maxZ: z + 0.26, height: 2.6 });
+    };
+    for (const sx of [-6.8, 6.8]) for (const tz of [-56, -42, -14, 0, 14, 42, 70]) addTree(sx, tz);
+  }
   world.userData.update = (t) => {
     water.material.opacity = 0.86 + Math.sin(t * 1.4) * 0.06;
     water.position.y = 0.06 + Math.sin(t * 0.9) * 0.03;

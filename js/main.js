@@ -1,13 +1,14 @@
 // main.js — game glue: renderer/camera, input (PC + touch, any orientation),
 // mission phases, hostile projectiles, bail out, hitstop/slow-mo timescale.
 import * as THREE from 'three';
-import { buildWorld, BOSS_POS, groundHeightAt, collidesAt, camBlockedAt } from './world.js?v=9';
-import { Player } from './player.js?v=9';
-import { TriggerSystem } from './triggers.js?v=9';
-import { spawnWave, spawnBoss, setHitboxDebug, PLAYER_HURT_R, PLAYER_HURT_H } from './enemies.js?v=9';
-import { Effects } from './effects.js?v=9';
-import { UI } from './ui.js?v=9';
-import { audio } from './audio.js?v=9';
+import { buildWorld, BOSS_POS, groundHeightAt, collidesAt, camBlockedAt } from './world.js?v=10';
+import { Player } from './player.js?v=10';
+import { TriggerSystem } from './triggers.js?v=10';
+import { spawnWave, spawnBoss, setHitboxDebug, PLAYER_HURT_R, PLAYER_HURT_H } from './enemies.js?v=10';
+import { Effects } from './effects.js?v=10';
+import { UI } from './ui.js?v=10';
+import { audio } from './audio.js?v=10';
+import { loadSave, persistSave, applyMissionResult, stageDef, isStageUnlocked, rankFor, nextRank, isUnlocked, MAIN_TRIGGERS, SUB_TRIGGERS } from './save.js?v=10';
 
 const canvas = document.getElementById('game-canvas');
 const quality = () => (document.querySelector('input[name="quality"]:checked')?.value || 'high');
@@ -31,15 +32,72 @@ const game = {
   elapsed: 0, damageTaken: 0, enemies: [], boss: null, hostile: [],
   graceT: 0, attackers: new Set(), // grace period timer + engagement-token holders
   lockTarget: null, // lock-on target (round-5); marker + attack/skill homing only — the camera NEVER follows it (round-7)
+  // round-10: progression / stages / loadout state
+  save: null, loadout: null, selectedStage: '1', stage: null,
+  waveIndex: 0, waveKills: 0, waveTarget: 0, waveTotal: 1,
+  bossesAlive: 0, boss2Spawned: true, bossPhaseT: 0,
+  settled: false, lastResult: null, bagwormActive: false,
   camera, scene,
   onPlayerHitEnemy(e, dmg) { this.score += Math.round(dmg); this.player.registerHit(dmg); },
   onEnemyKilled(e) {
     this.score += e.score; this.kills++;
-    if (e.isBoss) { this.phase = 'done'; setTimeout(() => this.finish(true), 900); }
-    else if (this.kills >= this.targetKills && this.phase === 'soldiers') this.startBossPhase();
+    if (e.isBoss) {
+      this.bossesAlive--;
+      if (this.bossesAlive > 0) { // another Rabbit still stands: retarget the boss bar
+        this.boss = this.enemies.find(x => x.isBoss && x.alive) || null;
+        if (this.boss) this.ui.updateBossBar(this.boss);
+        return;
+      }
+      // Stage 3: if the first Rabbit died before the second spawned,
+      // the mission is NOT over — tickBoss brings the second one in.
+      if (stageDef(this.selectedStage).boss.count >= 2 && !this.boss2Spawned) return;
+      this.phase = 'done'; setTimeout(() => this.finish(true), 900);
+      return;
+    }
+    if (this.phase === 'soldiers') {
+      this.waveKills++;
+      if (this.waveKills >= this.waveTarget) {
+        const def = stageDef(this.selectedStage);
+        if (this.waveIndex + 1 < def.waves.length) {
+          this.waveIndex++; this.spawnCurrentWave();
+          this.ui.centerMsg('⚠ 増援接近 — WAVE ' + (this.waveIndex + 1), 1800); audio.alarm();
+        } else this.startBossPhase();
+      }
+    }
+  },
+  spawnCurrentWave() {
+    const def = stageDef(this.selectedStage);
+    const fresh = spawnWave(scene, def.waves[this.waveIndex]);
+    this.enemies.push(...fresh);
+    this.waveKills = 0; this.waveTarget = fresh.length; this.waveTotal = def.waves.length;
+  },
+  tickBoss(dt) { // Stage-3 second Rabbit: first at 50% HP, or 20s into the boss phase, or at once if the first died early
+    if (this.phase !== 'boss' || this.boss2Spawned) return;
+    if (stageDef(this.selectedStage).boss.count < 2) return;
+    this.bossPhaseT += dt;
+    const first = this.enemies.find(x => x.isBoss && x.alive);
+    if (!first || first.hp <= first.maxHp * 0.5 || this.bossPhaseT >= 20) {
+      this.boss2Spawned = true;
+      const b2 = spawnBoss(scene, new THREE.Vector3(64, 0, -84));
+      this.enemies.push(b2); this.bossesAlive++;
+      this.ui.centerMsg('⚠ ラービット増援！', 2200); audio.alarm();
+    }
+  },
+  settleMission(clear) { // points / unlocks / stage records — applied exactly once per mission
+    if (this.settled) return this.lastResult;
+    this.settled = true;
+    this.lastResult = applyMissionResult(this.save, this.selectedStage, { score: this.score, elapsed: this.elapsed, damageTaken: this.damageTaken, clear });
+    persistSave(this.save);
+    refreshTitleMeta();
+    return this.lastResult;
   },
   startBossPhase() {
-    this.phase = 'boss'; this.boss = spawnBoss(scene); this.enemies.push(this.boss);
+    const def = stageDef(this.selectedStage);
+    this.phase = 'boss'; this.bossPhaseT = 0; this.boss2Spawned = def.boss.count < 2;
+    this.boss = spawnBoss(scene, BOSS_POS); this.enemies.push(this.boss); this.bossesAlive = 1;
+    if (def.boss.escorts > 0) { // Stage 2: Marmod guards beside the Rabbit
+      this.enemies.push(...spawnWave(scene, [['marmod', 69, -69], ['marmod', 83, -83]].slice(0, def.boss.escorts)));
+    }
     this.ui.centerMsg('⚠ ラービット出現', 2200); audio.alarm();
     this.ui.updateBossBar(this.boss);
   },
@@ -58,11 +116,16 @@ const game = {
     this.effects.ring(this.player.pos, 0x9fe8ff, 3);
     this.effects.burst(this.player.pos.clone().setY(this.player.pos.y + 1.1), 0x9fe8ff, 16, 3.5, 0.9, 3); // Trion cube sparks rising with the pillar
     this.effects.cubeDissolve(this.player.pos.clone().setY(this.player.pos.y + 1.1), 0x53d9ff, 8);
-    setTimeout(() => this.ui.showEnd(false, this), 700);
+    const res = this.settleMission(false);
+    setTimeout(() => this.ui.showEnd(false, this, res), 700);
   },
-  finish(clear) { if (this.state !== 'playing') return; this.state = 'ended'; document.getElementById('touch-controls').classList.add('hidden'); this.ui.showEnd(clear, this); },
+  finish(clear) { if (this.state !== 'playing') return; this.state = 'ended'; document.getElementById('touch-controls').classList.add('hidden'); const res = this.settleMission(clear); this.ui.showEnd(clear, this, res); },
 };
 window.__game = game;
+// Progression save (round-10): loadout + rank points + stage records.
+game.save = loadSave();
+game.loadout = game.save.loadout;
+game.stage = stageDef(game.selectedStage);
 
 let world, effects, ui;
 function initWorld() {
@@ -74,6 +137,7 @@ function initWorld() {
   world = buildWorld(scene, q);
   effects = new Effects(scene); game.effects = effects;
   game.player = new Player(scene, effects);
+  game.player.canGrasshopper = game.loadout.sub.includes('grasshopper'); // sub-trigger gate (round-10)
   ui = new UI(); game.ui = ui;
   game.triggers = new TriggerSystem(scene, game.player, effects, game);
 }
@@ -105,6 +169,7 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyK') t.skill(game.enemies);
   if (e.code === 'KeyL') t.burst(game.enemies);
   if (e.code === 'KeyG') p.tryGrasshopper();
+  if (e.code === 'KeyC') t.toggleBagworm();
   if (e.code === 'KeyR') game.bailOut(true);
   if (e.code === 'KeyE') t.cycle();
   if (e.code.startsWith('Digit')) { const n = +e.code.slice(5); if (n >= 1 && n <= 4) t.switchTo(n - 1); }
@@ -214,6 +279,7 @@ bindHold('btn-dash', () => game.state === 'playing' && game.player.tryDash(curre
 // bail-out lives in the pause panel (and R on PC).
 bindHold('btn-shield', () => shieldHeld = true, () => shieldHeld = false);
 bindHold('btn-lock', () => toggleLockOn());
+bindHold('btn-bagworm', () => game.state === 'playing' && game.triggers.toggleBagworm());
 bindHold('btn-skill', () => game.state === 'playing' && game.triggers.skill(game.enemies));
 bindHold('btn-burst', () => game.state === 'playing' && game.triggers.burst(game.enemies));
 // Lock-on marker: a spinning gold diamond hovering over the target.
@@ -302,14 +368,119 @@ document.getElementById('pause-bail-btn').addEventListener('click', () => {
   game.bailOut(true);
 });
 addEventListener('keydown', e => { if (e.code === 'Escape' || e.code === 'KeyP') togglePause(); });
+// ---------- title: rank line / stage select / loadout editor (round-10) ----------
+function refreshTitleMeta() {
+  if (!game.save) return;
+  const pts = game.save.points, r = rankFor(pts), nx = nextRank(pts);
+  const rankLine = document.getElementById('rank-line');
+  if (rankLine) rankLine.textContent = `ランク ${r.id} — ${pts} pt` + (nx ? `（あと ${nx.min - pts} pt でランク ${nx.id}）` : '（最高ランク到達）');
+  document.querySelectorAll('.stage-btn').forEach(b => {
+    const id = b.dataset.stage;
+    const unlocked = isStageUnlocked(game.save, id);
+    const st = game.save.stages[id];
+    b.disabled = !unlocked;
+    b.classList.toggle('selected', game.selectedStage === id);
+    b.classList.toggle('locked', !unlocked);
+    const sub = b.querySelector('.stage-sub');
+    if (sub) sub.textContent = !unlocked
+      ? '🔒 ' + (id === '2' ? 'Stage 1 クリアで解放' : 'Stage 2 クリアで解放')
+      : st?.cleared ? `クリア済み — ベスト ${st.bestScore} / ランク ${st.bestRank || '-'}`
+      : '未クリア';
+  });
+  // Sub-trigger buttons exist only while the trigger is equipped.
+  const bw = document.getElementById('btn-bagworm');
+  if (bw) bw.style.display = game.loadout.sub.includes('bagworm') ? '' : 'none';
+  const sh = document.getElementById('btn-shield');
+  if (sh) sh.style.display = game.loadout.sub.includes('shield') ? '' : 'none';
+}
+document.querySelectorAll('.stage-btn').forEach(b => b.addEventListener('click', () => {
+  const id = b.dataset.stage;
+  if (!isStageUnlocked(game.save, id)) return;
+  game.selectedStage = id; game.stage = stageDef(id);
+  refreshTitleMeta();
+}));
+// Loadout editor: tap a slot, then pick from that side's pool. Locked
+// triggers show 🔒 + their condition and cannot be picked; a trigger
+// already set in another slot of the same side is disabled (no dupes).
+let loDraft = null, loSel = null;
+const loPanel = document.getElementById('loadout-panel');
+function renderEditor() {
+  const err = document.getElementById('lo-error'); if (err) err.textContent = '';
+  const renderSide = (elId, side) => {
+    const el = document.getElementById(elId);
+    const pool = side === 'main' ? MAIN_TRIGGERS : SUB_TRIGGERS;
+    el.innerHTML = loDraft[side].map((id, i) => {
+      const t = id ? pool.find(x => x.id === id) : null;
+      const sel = loSel && loSel.side === side && loSel.idx === i ? ' sel' : '';
+      return `<button type="button" class="lo-slot${t ? '' : ' empty'}${sel}" data-i="${i}">${t ? t.name : '（空き）'}</button>`;
+    }).join('');
+    el.querySelectorAll('.lo-slot').forEach(b => b.addEventListener('click', () => { loSel = { side, idx: +b.dataset.i }; renderEditor(); }));
+  };
+  renderSide('lo-main-slots', 'main'); renderSide('lo-sub-slots', 'sub');
+  const picker = document.getElementById('lo-picker');
+  if (!loSel) { picker.innerHTML = '<div class="lo-hint">スロットを選ぶと、セットできるトリガーが表示されます</div>'; }
+  else {
+    const pool = loSel.side === 'main' ? MAIN_TRIGGERS : SUB_TRIGGERS;
+    const cur = loDraft[loSel.side][loSel.idx];
+    let html = pool.map(t => {
+      const un = isUnlocked(game.save, t);
+      const used = cur !== t.id && loDraft[loSel.side].includes(t.id);
+      return `<button type="button" class="lo-opt" data-id="${t.id}" ${(!un || used) ? 'disabled' : ''}>${un ? '' : '🔒 '}${t.name}<span>${t.desc}${un ? (used ? ' — セット済み' : '') : ' — ' + (t.unlock?.text || '')}</span></button>`;
+    }).join('');
+    html += '<button type="button" class="lo-opt clear" data-id="">（外す）<span>スロットを空ける</span></button>';
+    picker.innerHTML = html;
+    picker.querySelectorAll('.lo-opt').forEach(b => b.addEventListener('click', () => { loDraft[loSel.side][loSel.idx] = b.dataset.id || null; renderEditor(); }));
+  }
+  const note = document.getElementById('lo-note');
+  if (note) {
+    const notes = [];
+    if (!loDraft.sub.includes('shield')) notes.push('※ シールド未セット：盾ボタンは使えません');
+    if (!loDraft.sub.includes('grasshopper')) notes.push('※ グラスホッパー未セット：二段ジャンプは使えません');
+    if (loDraft.sub.includes('senku') && !loDraft.main.includes('kogetsu')) notes.push('※ 旋空は弧月をメインにセットしたときだけ効きます');
+    note.textContent = notes.join('\n');
+  }
+}
+function applyLoadout() {
+  game.triggers.setLoadout(game.loadout);
+  ui.buildSlots();
+  game.player.canGrasshopper = game.loadout.sub.includes('grasshopper');
+  refreshTitleMeta();
+}
+document.getElementById('loadout-btn').addEventListener('click', () => {
+  loDraft = { main: [...game.loadout.main], sub: [...game.loadout.sub] };
+  loSel = null;
+  renderEditor();
+  loPanel.classList.remove('hidden');
+});
+document.getElementById('lo-close-btn').addEventListener('click', () => loPanel.classList.add('hidden'));
+document.getElementById('lo-save-btn').addEventListener('click', () => {
+  const err = document.getElementById('lo-error');
+  const all = [...loDraft.main, ...loDraft.sub].filter(Boolean);
+  if (new Set(all).size !== all.length) { err.textContent = '同じトリガーを複数セットできません'; return; }
+  if (!loDraft.main.some(Boolean)) { err.textContent = 'メインに攻撃トリガーを1つ以上セットしてください'; return; }
+  game.save.loadout = { main: [...loDraft.main], sub: [...loDraft.sub] };
+  game.loadout = game.save.loadout;
+  persistSave(game.save);
+  applyLoadout();
+  loPanel.classList.add('hidden');
+  ui.centerMsg('トリガーセットを保存しました', 900);
+});
+refreshTitleMeta();
+
 const hint = { step: 0, t: 0, done: false };
 function startMission() {
-  game.state = 'playing'; game.enemies = spawnWave(scene);
-  game.targetKills = game.enemies.length;
+  const def = stageDef(game.selectedStage);
+  game.stage = def;
+  game.state = 'playing'; game.phase = 'soldiers';
+  game.waveIndex = 0; game.settled = false; game.lastResult = null;
+  game.bossesAlive = 0; game.boss = null; game.boss2Spawned = def.boss.count < 2; game.bossPhaseT = 0;
+  game.enemies = [];
+  game.spawnCurrentWave();
+  game.targetKills = def.waves.reduce((n, w) => n + w.length, 0); // total soldiers across all waves
   game.graceT = 3; // 3 seconds: enemies approach but cannot damage the player
   game.attackers = new Set(); game.lockTarget = null;
   if (matchMedia('(pointer: coarse)').matches) document.getElementById('touch-controls').classList.remove('hidden');
-  ui.showHud(); ui.centerMsg('トリガーオン！', 1500);
+  ui.showHud(); ui.centerMsg(def.name + ' — トリガーオン！', 1500);
   ui.setHint('① 左側を触って移動しよう');
 }
 function resize() { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
@@ -337,6 +508,7 @@ function animate() {
     game.triggers.setShield(shieldHeld);
     game.player.update(dt, input, camYaw);
     game.triggers.update(dt, game.enemies);
+    game.tickBoss(dt);
     for (const e of game.enemies) e.update(dt, game);
     game.enemies = game.enemies.filter(e => e.alive || e.isBoss === false ? e.alive : false);
     if (game.lockTarget && (!game.lockTarget.alive || game.lockTarget.pos.distanceTo(game.player.pos) > 35)) game.lockTarget = null; // lock drops on death / out of range

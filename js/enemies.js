@@ -1,8 +1,8 @@
 // enemies.js — Procedural Trion soldiers with distinct silhouettes + AI.
 // Marmod (burrow melee) / Bamster (charge) / Ilgar (flying bomber) / Rabbit (boss).
 import * as THREE from 'three';
-import { audio } from './audio.js?v=9';
-import { groundHeightAt, getColliders } from './world.js?v=9';
+import { audio } from './audio.js?v=10';
+import { groundHeightAt, getColliders } from './world.js?v=10';
 
 // Player hurtbox (round-9): ONE consistent cylinder for every enemy-side
 // damage test — radius 0.55, height 1.7 (see player.js PLAYER_HURT_R/H).
@@ -65,6 +65,7 @@ export class Enemy {
       rabbit: { hp: 620, speed: 5.4, dmg: 12, radius: 1.35, aim: 1.5, score: 2000, hurtR: 0.75, hurtH: 3.2, hurtBaseY: 0 },
     }[type];
     this.mode = 'approach'; this.modeT = 0; this.windup = 0; this.flinchT = 0;
+    this.wanderT = 0; this.wanderTarget = pos.clone(); // Bagworm-cloak wander (round-10)
     Object.assign(this, { maxHp: stats.hp, hp: stats.hp, speed: stats.speed, dmg: stats.dmg, radius: stats.radius, aimHeight: stats.aim, score: stats.score, hurtR: stats.hurtR, hurtH: stats.hurtH, hurtBaseY: stats.hurtBaseY });
     this.isBoss = type === 'rabbit'; this.flyY = type === 'ilgar' ? 8 + Math.random() * 3 : 0;
     this.buildModel();
@@ -271,9 +272,44 @@ export class Enemy {
     if (this.flinchT > 0) { this.flinchT -= dt; const k = Math.max(0, this.flinchT / 0.12); this.group.rotation.x = (this.type === 'ilgar' ? -0.1 : -0.22) * k * k; }
     else if (this.group.rotation.x !== 0) this.group.rotation.x = 0;
     const toP = player.pos.clone().sub(p); toP.y = 0; const dist = toP.length(); const dir = dist > 0.01 ? toP.clone().normalize() : new THREE.Vector3();
+    // Vertical melee gate (round-10, climbing): a player standing on a
+    // roof more than ~2.2m above a ground soldier cannot be struck —
+    // every strike below also requires vOk. (Ilgar bombs already test
+    // the hurtbox height; player-side tests use hurtboxes too.)
+    const vOk = Math.abs(player.pos.y - p.y) < 2.2;
     this.group.rotation.y = Math.atan2(dir.x, dir.z);
     const t = performance.now() / 1000;
     const grace = game.graceT > 0; // first 3s: enemies hold still, no attacks
+    // Bagworm cloak (round-10): the player's Trion signature leaves the
+    // radar picture — ground soldiers stop approaching/attacking and
+    // wander around their home point; the Ilgar keeps a patrol circle
+    // and never bombs. Tokens are released so engagement re-acquires
+    // cleanly when the cloak drops.
+    if (game.bagwormActive && !grace) {
+      game.attackers?.delete(this.id);
+      if (this.type === 'ilgar') {
+        const a = t * 0.35 + this.id;
+        p.x += (this.home.x + Math.cos(a) * 14 - p.x) * dt * 1.5;
+        p.z += (this.home.z + Math.sin(a) * 14 - p.z) * dt * 1.5;
+        const flyTarget = Math.max(this.flyY, groundHeightAt(p.x, p.z, 999) + 2.2);
+        p.y += (flyTarget - p.y) * dt * 2;
+        return;
+      }
+      this.windup = 0;
+      if (this.mode === 'windup' || this.mode === 'charge' || this.mode === 'strikeWindup') this.mode = 'approach';
+      this.wanderT -= dt;
+      if (this.wanderT <= 0) {
+        this.wanderT = 2 + Math.random() * 2;
+        const a = Math.random() * Math.PI * 2, r = 2 + Math.random() * 4;
+        this.wanderTarget.set(this.home.x + Math.cos(a) * r, 0, this.home.z + Math.sin(a) * r);
+      }
+      const wd = this.wanderTarget.clone().sub(p); wd.y = 0;
+      if (wd.length() > 0.5) { wd.normalize(); this.group.rotation.y = Math.atan2(wd.x, wd.z); p.addScaledVector(wd, this.speed * 0.4 * dt); }
+      if (this.type !== 'marmod') p.y = groundHeightAt(p.x, p.z, p.y + 1);
+      p.x = THREE.MathUtils.clamp(p.x, -100, 100); p.z = THREE.MathUtils.clamp(p.z, -100, 100);
+      this.resolveBuildings(dir, this.speed * dt * 0.75 + 0.01);
+      return;
+    }
     // HP bar: only when damaged, within 20m, and not burrow-hidden
     const buriedNow = this.type === 'marmod' && ((t * 0.35 + this.id * 0.23) % 1) < 0.42 && dist > 5;
     this.hpSprite.visible = this.hp < this.maxHp && dist < 20 && !buriedNow;
@@ -333,7 +369,7 @@ export class Enemy {
         if (this.windup > 0) {
           this.windup -= dt;
           this.group.position.y = 0.35; // reared-up telegraph
-          if (this.windup <= 0) { this.group.position.y = 0; if (dist <= this.strikeRange() && this.facingOk(dir)) player.takeDamage(this.dmg, p, game); this.stateT = 2.0; } // 2.0s cycle (round-9 tune: the tighter strike range slowed marmod DPS; idle death was 87.7s vs the 55-80s band)
+          if (this.windup <= 0) { this.group.position.y = 0; if (dist <= this.strikeRange() && this.facingOk(dir) && vOk) player.takeDamage(this.dmg, p, game); this.stateT = 2.0; } // 2.0s cycle (round-9 tune: the tighter strike range slowed marmod DPS; idle death was 87.7s vs the 55-80s band)
         } else if (!buried && dist < 2.2 && this.stateT <= 0) this.windup = 0.5;
       } else if (this.type === 'bamster') {
         for (let i = 0; i < this.legs.length; i++) this.legs[i].rotation.x = Math.sin(t * 5 + i * Math.PI) * (dist < 40 ? 0.4 : 0);
@@ -344,12 +380,12 @@ export class Enemy {
           p.addScaledVector(this.chargeDir, 9.5 * dt);
           // The charge connects ONLY at strikeRange (hurtR 1.9 + 0.55 +
           // 0.15 = 2.6) and only if the player is in the charge's path.
-          if (dist <= this.strikeRange() && this.chargeDir.dot(dir) > 0.5) { player.takeDamage(this.dmg, p, game); this.mode = 'cooldown'; this.modeT = 1.8; this.stateT = 2.6; }
+          if (dist <= this.strikeRange() && this.chargeDir.dot(dir) > 0.5 && vOk) { player.takeDamage(this.dmg, p, game); this.mode = 'cooldown'; this.modeT = 1.8; this.stateT = 2.6; }
           else if (this.modeT <= 0) { this.mode = 'cooldown'; this.modeT = 1.4; }
         } else if (this.mode === 'strikeWindup') { // close strike telegraph: head drops 0.55s (round-9: was INSTANT contact damage)
           this.group.position.x += (Math.random() - .5) * 0.04; this.group.position.z += (Math.random() - .5) * 0.04;
           if (this.modeT <= 0) {
-            if (dist <= this.strikeRange() && this.facingOk(dir)) player.takeDamage(this.dmg, p, game);
+            if (dist <= this.strikeRange() && this.facingOk(dir) && vOk) player.takeDamage(this.dmg, p, game);
             this.mode = 'cooldown'; this.modeT = 1.6; this.stateT = 2.6;
           }
         } else if (this.mode === 'cooldown') {
@@ -368,7 +404,7 @@ export class Enemy {
           // Strike moment only, at strikeRange (hurtR 0.75 + 0.55 + 0.15
           // = 1.45) with facing — the old code hit from 3.6m away, far
           // outside this slim humanoid's actual body (round-9 ガバガバ fix).
-          if (this.windup <= 0) { this.armR.rotation.x = 0; if (dist <= this.strikeRange() && this.facingOk(dir)) { player.takeDamage(this.dmg, p, game); game.effects.addShake(0.3); } }
+          if (this.windup <= 0) { this.armR.rotation.x = 0; if (dist <= this.strikeRange() && this.facingOk(dir) && vOk) { player.takeDamage(this.dmg, p, game); game.effects.addShake(0.3); } }
         } else if (this.stateT <= 0) {
           this.stateT = 1.5 / phase;
           const roll = Math.random();
@@ -390,15 +426,15 @@ export class Enemy {
   }
 }
 
-export function spawnWave(scene) {
-  // All spawns >= 37m from the player start (0, 14) — playtest defect was
-  // enemies reaching the player in ~4s. Nearest: (-34, 30) at 37.6m.
-  const spots = [
-    ['marmod', 30, -20], ['marmod', -34, 30], ['marmod', 40, 34], ['marmod', -44, -26],
-    ['bamster', 52, -34], ['bamster', -54, 10], ['bamster', 16, 56],
-    ['ilgar', -20, -52], ['ilgar', 58, 16], ['ilgar', 30, -62],
-    ['marmod', 62, 40], ['marmod', -60, -48],
-  ];
+// Stage wave definitions live in save.js (STAGES, same [type, x, z]
+// format); the default below is the Stage-1 wave, unchanged — all
+// spawns >= 37m from the player start (0, 14); nearest (-34, 30) 37.6m.
+export function spawnWave(scene, spots = [
+  ['marmod', 30, -20], ['marmod', -34, 30], ['marmod', 40, 34], ['marmod', -44, -26],
+  ['bamster', 52, -34], ['bamster', -54, 10], ['bamster', 16, 56],
+  ['ilgar', -20, -52], ['ilgar', 58, 16], ['ilgar', 30, -62],
+  ['marmod', 62, 40], ['marmod', -60, -48],
+]) {
   return spots.map(([t, x, z]) => new Enemy(scene, t, new THREE.Vector3(x, 0, z)));
 }
-export function spawnBoss(scene) { return new Enemy(scene, 'rabbit', new THREE.Vector3(76, 0, -76)); }
+export function spawnBoss(scene, pos) { return new Enemy(scene, 'rabbit', pos ? pos.clone() : new THREE.Vector3(76, 0, -76)); }

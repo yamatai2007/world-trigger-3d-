@@ -1,5 +1,5 @@
 // ui.js — HUD updates, minimap, trigger slots, skill icons, messages, end screens.
-import { TRIGGERS } from './triggers.js?v=9';
+import { defaultLoadout, mainDef } from './save.js?v=10';
 
 export class UI {
   constructor() {
@@ -21,8 +21,16 @@ export class UI {
     this.msgTimer = null;
   }
   buildSlots() {
+    // The 4 HUD slots ARE the loadout's MAIN side (round-10): empty
+    // slots render dimmed and unselectable; filled ones behave as before.
     // Single-line slots (playtest: name+cost wrapped to 2 lines of tiny text)
-    this.slots.innerHTML = TRIGGERS.map((t, i) => `<div class="slot" data-i="${i}"><b>${t.name}</b><span class="cost">${t.cost}</span></div>`).join('');
+    const lo = (window.__game && window.__game.loadout) || defaultLoadout();
+    this.slots.innerHTML = lo.main.map((id, i) => {
+      const t = id ? mainDef(id) : null;
+      return t
+        ? `<div class="slot" data-i="${i}"><b>${t.name}</b><span class="cost">${t.cost}</span></div>`
+        : `<div class="slot empty" data-i="${i}"><b>—</b><span class="cost">空き</span></div>`;
+    }).join('');
     this.slots.querySelectorAll('.slot').forEach(s => s.addEventListener('pointerdown', e => { e.preventDefault(); window.__game?.triggers.switchTo(+s.dataset.i); }));
   }
   buildSkillIcons() {
@@ -102,6 +110,8 @@ export class UI {
     document.getElementById('btn-burst')?.classList.toggle('ready', p.burst >= 100);
     document.getElementById('btn-shield')?.classList.toggle('on', !!p.shielding);
     document.getElementById('btn-lock')?.classList.toggle('on', !!game.lockTarget);
+    const bwBtn = document.getElementById('btn-bagworm');
+    if (bwBtn) { bwBtn.classList.toggle('on', !!game.bagwormActive); bwBtn.classList.toggle('cd', (game.triggers?.bagwormCd || 0) > 0 && !game.bagwormActive); }
     // Radial cooldown/gauge sweeps on the touch buttons (round-5): the
     // skill button's dark wedge shrinks as its cooldown runs out; the
     // burst button's wedge is the UN-filled part of the burst gauge.
@@ -115,11 +125,12 @@ export class UI {
     const s = Math.floor(game.elapsed); this.timer.textContent = `${String(s / 60 | 0).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
     this.slots.querySelectorAll('.slot').forEach((s, i) => s.classList.toggle('active', i === game.triggers.current));
     this.updateSkillIcons(game.triggers);
+    const waveNote = game.waveTotal > 1 ? `（WAVE ${Math.min((game.waveIndex || 0) + 1, game.waveTotal)} / ${game.waveTotal}）` : '';
     this.objective.innerHTML = game.graceT > 0
       ? `⚠ 敵が接近中… あと <b>${Math.ceil(game.graceT)}</b> 秒は安全`
       : game.phase === 'boss'
-      ? '⚠ 警戒区域：ラービットを撃破せよ'
-      : `ミッション：トリオン兵を撃破 <b>${game.kills} / ${game.targetKills}</b>${game.kills >= game.targetKills ? '<br>→ 北東の警戒区域へ進め' : ''}`;
+      ? `⚠ 警戒区域：ラービットを撃破せよ${game.bossesAlive > 1 ? `（残り ${game.bossesAlive} 体）` : ''}`
+      : `ミッション：トリオン兵を撃破 <b>${game.kills} / ${game.targetKills}</b> ${waveNote}${game.kills >= game.targetKills ? '<br>→ 北東の警戒区域へ進め' : ''}`;
     this.updateNav(game);
     this.drawMinimap(game);
   }
@@ -136,12 +147,27 @@ export class UI {
     const p = game.player; c.save(); c.translate(px(p.pos.x), pz(p.pos.z)); c.rotate(Math.atan2(Math.sin(p.yaw), Math.cos(p.yaw)) * -1 + Math.PI);
     c.fillStyle = '#fff'; c.beginPath(); c.moveTo(0, -6); c.lineTo(4, 5); c.lineTo(-4, 5); c.closePath(); c.fill(); c.restore();
   }
-  showEnd(clear, game) {
+  showEnd(clear, game, result = null) {
     const el = this.el('end-screen'); el.classList.remove('hidden');
     this.el('end-title').textContent = clear ? 'MISSION CLEAR' : 'BAIL OUT';
     let rank = '-';
     if (clear) { const score = game.score - Math.floor(game.elapsed) * 5 - game.damageTaken * 2; rank = score > 5200 ? 'S' : score > 4200 ? 'A' : score > 3000 ? 'B' : 'C'; }
     this.el('rank').textContent = clear ? rank : '—';
-    this.el('end-stats').textContent = `スコア ${game.score}\nタイム ${this.timer.textContent}\n最大コンボ ${game.player.maxCombo}\n被ダメージ ${Math.round(game.damageTaken)}`;
+    const lines = [
+      game.stage ? `ステージ ${game.stage.name}` : '',
+      `スコア ${game.score}`,
+      `タイム ${this.timer.textContent}`,
+      `最大コンボ ${game.player.maxCombo}`,
+      `被ダメージ ${Math.round(game.damageTaken)}`,
+    ];
+    // Progression settlement (round-10): points earned, rank-up, unlocks.
+    if (result) {
+      lines.push(`獲得ポイント +${result.earned}（累計 ${result.totalPoints} pt）`);
+      if (result.rankUp) lines.push(`🎉 ランクアップ！ ${result.rankBefore} → ${result.rankAfter}`);
+      else lines.push(`現在ランク ${result.rankAfter}`);
+      for (const n of result.newUnlocks) lines.push(`🔓 トリガー解放：${n}`);
+      for (const n of result.stageUnlocked) lines.push(`🔓 ステージ解放：${n}`);
+    }
+    this.el('end-stats').textContent = lines.filter(Boolean).join('\n');
   }
 }

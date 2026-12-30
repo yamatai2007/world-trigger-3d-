@@ -31,8 +31,22 @@ export class AudioSys {
     const g = this.ctx.createGain(); g.gain.value = vol;
     src.connect(f); f.connect(g); g.connect(this.master); src.start(t0);
   }
-  shoot() { this.tone(880, 0.09, 'square', 0.07, 220); }
-  slash() { this.noise(0.14, 0.22, 2600); this.tone(1400, 0.1, 'sawtooth', 0.05, 300); }
+  // Per-weapon SE (round-10): each trigger gets its own pitch/envelope so
+  // shots and slashes are identifiable by ear. Called as shoot('hound')
+  // etc. from triggers.js; a bare shoot()/slash() keeps the old generic
+  // sound (enemy callers use those).
+  shoot(kind) {
+    if (kind === 'hound') { this.tone(1180, 0.14, 'sine', 0.08, 340); this.tone(1560, 0.1, 'sine', 0.05, 520, 0.03); } // soft lobbed launch, rising chirp as they home
+    else if (kind === 'viper') { this.tone(660, 0.11, 'triangle', 0.09, 990); this.noise(0.06, 0.05, 1800); } // bending whoosh-chirp
+    else if (kind === 'asteroid') { this.tone(880, 0.09, 'square', 0.07, 220); this.tone(1320, 0.05, 'square', 0.04, 440, 0.02); } // crisp cube crack + split tick
+    else this.tone(880, 0.09, 'square', 0.07, 220);
+  }
+  slash(kind) {
+    if (kind === 'scorpion') { this.noise(0.09, 0.16, 3400); this.tone(1900, 0.07, 'sawtooth', 0.04, 500); } // thinner, faster, higher
+    else if (kind === 'raygust') { this.noise(0.17, 0.24, 1500); this.tone(700, 0.13, 'sawtooth', 0.07, 160); } // heavy, low, thruster-ish
+    else if (kind === 'kogetsu') { this.noise(0.14, 0.22, 2600); this.tone(1400, 0.1, 'sawtooth', 0.05, 300); this.tone(2100, 0.16, 'sine', 0.05, 900, 0.02); } // classic cut + golden ring
+    else { this.noise(0.14, 0.22, 2600); this.tone(1400, 0.1, 'sawtooth', 0.05, 300); }
+  }
   hit() { this.noise(0.07, 0.18, 900); }
   shatter() { this.noise(0.3, 0.28, 1800); this.tone(1200, 0.25, 'triangle', 0.12, 200); this.noise(0.2, 0.15, 3200, 0.05); }
   jump() { this.tone(300, 0.12, 'sine', 0.1, 620); }

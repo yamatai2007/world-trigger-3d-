@@ -2,8 +2,8 @@
 // parts are pivot groups animated in code: idle / run / dash lean / jump / attack poses.
 // Toon Lambert materials + BackSide outline shells on main parts.
 import * as THREE from 'three';
-import { groundHeightAt, collidesAt, WORLD_SIZE } from './world.js?v=9';
-import { audio } from './audio.js?v=9';
+import { groundHeightAt, collidesAt, WORLD_SIZE } from './world.js?v=10';
+import { audio } from './audio.js?v=10';
 
 // Player hurtbox (round-9): ONE consistent cylinder used by every
 // enemy-side damage test (enemy melee strikes, Ilgar bombs, hostile
@@ -138,6 +138,9 @@ export class Player {
     this.debugBox.position.y = PLAYER_HURT_H / 2; this.debugBox.visible = false;
     this.group.add(this.debugBox);
     this.grassPads = []; // live Grasshopper pads {m, life} — faded in update()
+    this.canGrasshopper = true; // loadout gate (round-10): false when 'grasshopper' is not in the sub slots — double jump disabled
+    this.climbing = false; this.climbDir = { x: 0, z: 1 }; // wall climb state (round-10)
+    this.cloaked = false; // Bagworm cloak visual state (round-10)
     this.squashT = 0;    // landing squash timer (round-9 anim)
     this.attackT = 1e9; this.attackDur = 0.34; // attack anticipation/follow-through clock (round-9 anim)
     this.reset(new THREE.Vector3(0, 0, 14));
@@ -148,9 +151,22 @@ export class Player {
     this.attackPose = 0; this.attackSide = 1;
   }
   setHitboxDebug(on) { if (this.debugBox) this.debugBox.visible = on; }
+  // Bagworm (round-10): the white cloak cone goes on and the Trion body
+  // turns semi-transparent — the agent visually leaves the radar picture.
+  setCloak(on) {
+    this.cloaked = on;
+    if (this.cloak) this.cloak.visible = on;
+    this.group.traverse(o => {
+      if (!o.isMesh || o === this.cloak || o === this.debugBox) return;
+      const mt = o.material;
+      if (mt && (mt.isMeshToonMaterial || mt.isMeshLambertMaterial)) { mt.transparent = on; mt.opacity = on ? 0.38 : 1; }
+    });
+  }
   reset(pos) {
     this.group.position.copy(pos);
     this.vel = new THREE.Vector3(); this.yaw = Math.PI; this.onGround = true;
+    this.climbing = false;
+    if (this.cloaked) this.setCloak(false);
     this.jumps = 0; this.dashCd = 0; this.dashTime = 0; this.grassCd = 0; this.runPhase = 0; this.iframes = 0; this.hurtCd = 0; this.shielding = false;
     this.squashT = 0; this.attackT = 1e9; this.group.scale.set(1, 1, 1);
     if (this.grassPads) { for (const gp of this.grassPads) if (gp.m.parent) gp.m.parent.remove(gp.m); this.grassPads = []; }
@@ -176,6 +192,7 @@ export class Player {
   }
   tryDash(inputDir) {
     if (this.dashCd > 0) return;
+    this.climbing = false; // dashing breaks a wall climb (round-10)
     this.dashCd = 0.85; this.dashTime = 0.22; this.iframes = Math.max(this.iframes, 0.3);
     const d = inputDir.lengthSq() > 0 ? inputDir.clone() : new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
     this.vel.x = d.x * 26; this.vel.z = d.z * 26;
@@ -195,6 +212,7 @@ export class Player {
     this.grassPads.push({ m: pad, life: 0.38, maxLife: 0.38 });
   }
   tryGrasshopper() {
+    if (!this.canGrasshopper) return; // not equipped in the sub slots (round-10)
     if (this.grassCd > 0 || !this.spendTrion(6)) return;
     this.grassCd = 1.6; this.vel.y = 13.5; this.jumps = 1; this.onGround = false;
     this.spawnGrassPad(1);
@@ -204,16 +222,44 @@ export class Player {
     const speedBase = this.dashTime > 0 ? 0 : 8.6;
     const move = new THREE.Vector3(input.x, 0, input.z);
     const moving = move.lengthSq() > 0.001;
-    if (moving && this.dashTime <= 0) {
-      move.normalize();
-      // Camera-relative transform. input.x = strafe-right, input.z = forward
-      // (joystick up / W). Camera sits at player - (sinYaw, cosYaw)*dist and
-      // looks toward +(sinYaw, cosYaw), so forward = (sin, cos) and
-      // right = (-cos, sin). The previous formula negated both axes, so
-      // "up" ran the character INTO the camera (and into the building
-      // behind the spawn) — the root cause of the "joystick doesn't move" report.
+    // Camera-relative world move direction, hoisted (round-10) so the
+    // wall-climb check uses the same vector as locomotion.
+    // input.x = strafe-right, input.z = forward (joystick up / W). Camera
+    // sits at player - (sinYaw, cosYaw)*dist and looks toward
+    // +(sinYaw, cosYaw), so forward = (sin, cos) and right = (-cos, sin).
+    // (The pre-round-2 formula negated both axes — the "joystick doesn't
+    // move" root cause.)
+    let wx = 0, wz = 0;
+    if (moving) {
+      const mv = move.clone().normalize();
       const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
-      const wx = sin * move.z - cos * move.x, wz = cos * move.z + sin * move.x;
+      wx = sin * mv.z - cos * mv.x; wz = cos * mv.z + sin * mv.x;
+    }
+    const p = this.pos;
+    // ---- wall climb (round-10): holding move TOWARD a building wall
+    // (grounded or airborne) starts a climb at 2.2 m/s, Trion drain 2/s
+    // (regen is paused below, so the net is exactly -2/s). Reaching the
+    // top edge steps the player onto the roof; jump = wall jump (jump()).
+    if (!this.climbing && moving && this.dashTime <= 0 && this.trion > 1) {
+      const ax = p.x + wx * 0.55, az = p.z + wz * 0.55;
+      if (collidesAt(ax, az, p.y + 0.25) && groundHeightAt(ax, az, 1e5) > p.y + 1.0) {
+        this.climbing = true; this.climbDir = { x: wx, z: wz };
+      }
+    }
+    if (this.climbing) {
+      const toward = moving ? (wx * this.climbDir.x + wz * this.climbDir.z) : 0;
+      if (toward < 0.3) this.climbing = false; // released / turned away: let go
+      else {
+        this.vel.x = this.climbDir.x * 1.0; this.vel.z = this.climbDir.z * 1.0; // press into the wall
+        this.vel.y = 2.2;
+        this.trion = Math.max(0, this.trion - 2 * dt);
+        if (this.trion <= 0) this.climbing = false;
+        const ty = Math.atan2(this.climbDir.x, this.climbDir.z); // face the wall
+        let dy2 = ty - this.yaw; while (dy2 > Math.PI) dy2 -= Math.PI * 2; while (dy2 < -Math.PI) dy2 += Math.PI * 2;
+        this.yaw += dy2 * Math.min(1, dt * 10);
+      }
+    }
+    if (!this.climbing && moving && this.dashTime <= 0) {
       const targetYaw = Math.atan2(wx, wz);
       let dy = targetYaw - this.yaw; while (dy > Math.PI) dy -= Math.PI * 2; while (dy < -Math.PI) dy += Math.PI * 2;
       this.yaw += dy * Math.min(1, dt * 14);
@@ -221,20 +267,32 @@ export class Player {
       this.vel.x += wx * accel * dt; this.vel.z += wz * accel * dt;
       const h = Math.hypot(this.vel.x, this.vel.z), cap = speedBase * (input.sprint ? 1.35 : 1);
       if (h > cap && this.dashTime <= 0) { this.vel.x *= cap / h; this.vel.z *= cap / h; }
-    } else if (this.onGround && this.dashTime <= 0) { this.vel.x *= Math.max(0, 1 - dt * 10); this.vel.z *= Math.max(0, 1 - dt * 10); }
+    } else if (!this.climbing && this.onGround && this.dashTime <= 0) { this.vel.x *= Math.max(0, 1 - dt * 10); this.vel.z *= Math.max(0, 1 - dt * 10); }
     if (this.dashTime > 0) this.dashTime -= dt;
     if (this.dashCd > 0) this.dashCd -= dt;
     if (this.grassCd > 0) this.grassCd -= dt;
     if (this.iframes > 0) this.iframes -= dt;
     if (this.comboTimer > 0) { this.comboTimer -= dt; if (this.comboTimer <= 0) this.combo = 0; }
-    this.trion = Math.min(this.maxTrion, this.trion + dt * 3.2);
+    if (!this.climbing) this.trion = Math.min(this.maxTrion, this.trion + dt * 3.2); // no regen while climbing: net drain is the stated 2/s
     // gravity + integrate with building collision / rooftops
-    this.vel.y -= 26 * dt; if (this.vel.y < -34) this.vel.y = -34;
-    const p = this.pos;
+    if (!this.climbing) { this.vel.y -= 26 * dt; if (this.vel.y < -34) this.vel.y = -34; }
     const nx = p.x + this.vel.x * dt, nz = p.z + this.vel.z * dt;
     if (!collidesAt(nx, p.z, p.y)) p.x = THREE.MathUtils.clamp(nx, -104, 104);
     if (!collidesAt(p.x, nz, p.y)) p.z = THREE.MathUtils.clamp(nz, -104, 104);
-    if (p.y < -8) { p.set(0, 0, 14); this.vel.set(0, 0, 0); } // fell out of the world: respawn at plaza
+    if (p.y < -8) { p.set(0, 0, 14); this.vel.set(0, 0, 0); this.climbing = false; } // fell out of the world: respawn at plaza
+    // Climb top edge: the wall ahead is gone (feet within step reach of
+    // the roof) -> step onto the roof and stand.
+    if (this.climbing) {
+      const ax = p.x + this.climbDir.x * 0.55, az = p.z + this.climbDir.z * 0.55;
+      const roofH = groundHeightAt(ax, az, 1e5);
+      if (!collidesAt(ax, az, p.y + 0.25)) {
+        if (roofH > p.y - 0.3 && roofH <= p.y + 1.6) {
+          p.x += this.climbDir.x * 0.75; p.z += this.climbDir.z * 0.75; p.y = roofH;
+          this.vel.set(this.vel.x * 0.2, 0, this.vel.z * 0.2);
+          this.climbing = false; this.onGround = true; this.jumps = 0;
+        } else this.climbing = false; // wall ended sideways (corner): drop
+      }
+    }
     p.y += this.vel.y * dt;
     const wasGround = this.onGround, vyBefore = this.vel.y;
     const g = groundHeightAt(p.x, p.z, p.y + 0.6);
@@ -250,8 +308,18 @@ export class Player {
     this.animate(dt, moving, input);
   }
   jump() {
+    if (this.climbing) { // wall jump: kick off the wall, away from it (round-10)
+      this.climbing = false;
+      this.vel.y = 10.5; this.vel.x = -this.climbDir.x * 9; this.vel.z = -this.climbDir.z * 9;
+      this.jumps = 1; this.onGround = false; audio.jump();
+      this.effects.ring(this.pos, 0x9fe8ff, 1.1);
+      return;
+    }
     if (this.onGround) { this.vel.y = 11.4; this.jumps = 1; this.onGround = false; audio.jump(); this.effects.ring(this.pos, 0x9fe8ff, 1.1); }
-    else if (this.jumps < 2) { this.vel.y = 10.4; this.jumps = 2; audio.jump(); this.spawnGrassPad(0.8); this.effects.burst(this.pos.clone(), 0x53d9ff, 7, 2, 0.35, 0); } // double jump bounces off a Grasshopper pad (anime)
+    else if (this.jumps < 2) {
+      if (!this.canGrasshopper) return; // double jump IS the Grasshopper pad — unavailable without the sub trigger
+      this.vel.y = 10.4; this.jumps = 2; audio.jump(); this.spawnGrassPad(0.8); this.effects.burst(this.pos.clone(), 0x53d9ff, 7, 2, 0.35, 0); // double jump bounces off a Grasshopper pad (anime)
+    }
   }
   animate(dt, moving, input) {
     const m = this.model, t = performance.now() / 1000;
