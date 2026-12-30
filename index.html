@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>TRIGGER ON — 三門市防衛ミッション | World Trigger Fan Game</title>
-<link rel="stylesheet" href="css/style.css?v=11">
+<link rel="stylesheet" href="css/style.css?v=12">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#05101c">
 <meta name="mobile-web-app-capable" content="yes">
@@ -14,7 +14,7 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
 <script type="importmap">
-{ "imports": { "three": "./vendor/three.module.js?v=11", "three/addons/": "./vendor/addons/" } }
+{ "imports": { "three": "./vendor/three.module.js?v=12", "three/addons/": "./vendor/addons/" } }
 </script>
 </head>
 <body>
@@ -38,8 +38,6 @@
       <div id="timer-box">TIME <span id="timer">00:00</span></div>
     </div>
     <div id="trigger-slots"></div>
-    <div id="burst-wrap"><div class="bar-label">BURST <span id="burst-text">0%</span></div><div class="bar burst-bar"><div id="burst-fill"></div></div></div>
-    <div id="skill-icons"></div>
     <div id="cutin" class="hidden"><span id="cutin-text">FULL ATTACK</span></div>
     <div id="flash"></div>
     <div id="boss-bar" class="hidden"><div class="bar-label">RABBIT — ラービット</div><div class="bar boss-bar"><div id="boss-fill"></div></div></div>
@@ -59,8 +57,7 @@
       <button class="tbtn" id="btn-attack">攻撃</button>
       <button class="tbtn" id="btn-jump">跳躍</button>
       <button class="tbtn" id="btn-dash">回避</button>
-      <button class="tbtn skill" id="btn-skill">スキル<span class="cd-sweep"></span></button>
-      <button class="tbtn burst" id="btn-burst">必殺<span class="cd-sweep"></span><span class="burst-pct" id="burst-pct">0%</span></button>
+      <button class="tbtn swap" id="btn-swap">入替</button>
     </div>
     <div id="touch-secondary">
       <button class="tbtn sec" id="btn-shield">盾</button>
@@ -82,12 +79,16 @@
         <button type="button" class="stage-btn" data-stage="3"><b>Stage 3</b> 本部防衛<span class="stage-sub">🔒 Stage 2 クリアで解放</span></button>
       </div>
       <button id="loadout-btn" class="big-btn sub-btn" type="button">トリガーセット</button>
+      <div id="preset-quick"></div>
+      <div id="preset-msg" class="preset-msg"></div>
       <div class="controls-help">
-        <div><b>PC</b>: WASD 移動 / マウスドラッグ 視点 / 左クリックor J 攻撃(3段コンボ) / Space ジャンプ(×2で二段) / Shift 回避(無敵+残像) / K スキル / L 必殺(ゲージ100%) / E or 1-4 トリガー切替 / F シールド / G グラスホッパー / C バグワーム（セット時） / Q or Tab ロックオン / R ベイルアウト</div>
+        <div><b>PC</b>: WASD 移動 / マウスドラッグ 視点（上方向にも向けられます：空中の敵を狙えます） / 左クリックor J 攻撃（刀剣は3段コンボ／シューターは押している間キューブが大きくなり、離して発射） / Space ジャンプ（×2で二段ジャンプ） / Shift 回避（無敵+残像） / Q 入替（直前のトリガーと切替） / E or 1-4 トリガー切替 / F シールド / G グラスホッパー（空中ブースト） / C バグワーム（セット時） / Tab ロックオン / R ベイルアウト</div>
+        <div><b>戦闘の原則</b>: 1トリガー＝1つの働き。スキルや必殺はありません — 強さはトリガーセットの組み方とトリオンの配分で作ります。シューターは攻撃の長押しでキューブを大きくでき（威力↑・トリオン消費↑）、「入替」で直前のトリガーへ一瞬で戻れます</div>
+        <div><b>グラスホッパーは標準装備</b>: 二段ジャンプはいつでも使えます（トリガーセットに入れる必要はありません）</div>
         <div><b>壁登り</b>: 建物の壁に向かって移動し続けると壁を登れます（トリオン消費）。屋根の上で戦うことも可能。登っている最中のジャンプは壁ジャンプ</div>
         <div><b>調整</b>: F9 で当たり判定（ワイヤーフレーム）を表示/非表示（デバッグ用）</div>
         <div><b>画質</b>: <label><input type="radio" name="quality" value="high" checked> 高（影・高解像）</label> <label><input type="radio" name="quality" value="low"> 低（モバイル軽量）</label></div>
-        <div><b>スマホ</b>: 左半分を触った場所にスティックが出ます（端まで倒すとスプリント） / 視点は右半分ドラッグで操作（自動では動きません） / 攻撃ボタン連打でOK（近くの敵に自動で向きます） / 「照準」ボタンでロックオン / トリガー切替は下のスロット、ベイルアウトは一時停止（⏸）から / トリガーの編成はタイトルの「トリガーセット」から</div>
+        <div><b>スマホ</b>: 左半分を触った場所にスティックが出ます（端まで倒すとスプリント） / 視点は右半分ドラッグで操作（自動では動きません。上に向けると空中の敵を狙えます） / 攻撃ボタンはシューターなら長押しで大きな弾、離して発射 / 「照準」ボタンでロックオン / 「入替」ボタンで直前のトリガーへ切替、細かい切替は下のスロット / ベイルアウトは一時停止（⏸）から / トリガーの編成とプリセットはタイトルの「トリガーセット」から</div>
       </div>
       <button id="start-btn" class="big-btn">トリガーオン — 出撃</button>
       <div id="start-error" class="start-error hidden"></div>
@@ -120,6 +121,14 @@
       <div id="lo-sub-slots" class="lo-row"></div>
       <div id="lo-picker"></div>
       <div id="lo-note" class="lo-note"></div>
+      <div class="lo-label">編成プリセット（3つまで保存）</div>
+      <div id="lo-presets" class="lo-row"></div>
+      <div class="lo-preset-edit">
+        <input id="lo-preset-name" type="text" maxlength="12" placeholder="プリセット名" autocomplete="off">
+        <button id="lo-preset-save" class="lo-opt" type="button">現在の編成を保存</button>
+        <button id="lo-preset-apply" class="lo-opt" type="button">適用</button>
+      </div>
+      <div id="lo-preset-msg" class="lo-note"></div>
       <div id="lo-error" class="start-error"></div>
       <button id="lo-save-btn" class="big-btn" type="button">保存</button>
       <button id="lo-close-btn" class="big-btn sub-btn" type="button">閉じる</button>
@@ -193,6 +202,6 @@ if ('serviceWorker' in navigator) {
   }, 6000);
 })();
 </script>
-<script type="module" src="js/main.js?v=11"></script>
+<script type="module" src="js/main.js?v=12"></script>
 </body>
 </html>
