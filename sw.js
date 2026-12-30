@@ -1,6 +1,6 @@
 // sw.js — offline app shell. All game files incl. vendored Three.js are local,
 // so the game is fully offline-capable after first visit.
-const CACHE = 'trigger-on-v2';
+const CACHE = 'trigger-on-v3';
 const ASSETS = [
   './', './index.html', './manifest.webmanifest',
   './css/style.css',
