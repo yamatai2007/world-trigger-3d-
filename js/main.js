@@ -1,15 +1,15 @@
 // main.js — game glue: renderer/camera, input (PC + touch, any orientation),
 // mission phases, hostile projectiles, bail out, hitstop/slow-mo timescale.
 import * as THREE from 'three';
-import { buildWorld, BOSS_POS, groundHeightAt, collidesAt, camBlockedAt } from './world.js?v=13';
-import { Player } from './player.js?v=13';
-import { TriggerSystem } from './triggers.js?v=13';
-import { spawnWave, spawnBoss, setHitboxDebug, PLAYER_HURT_R, PLAYER_HURT_H } from './enemies.js?v=13';
-import { Effects } from './effects.js?v=13';
-import { UI } from './ui.js?v=13';
-import { audio } from './audio.js?v=13';
-import { loadSave, persistSave, applyMissionResult, stageDef, isStageUnlocked, rankFor, nextRank, isUnlocked, applyPreset, sanitizeLoadout, MAIN_TRIGGERS, SUB_TRIGGERS } from './save.js?v=13';
-import { loadModels, getModelStatus } from './models.js?v=13';
+import { buildWorld, BOSS_POS, groundHeightAt, collidesAt, camBlockedAt } from './world.js?v=14';
+import { Player } from './player.js?v=14';
+import { TriggerSystem } from './triggers.js?v=14';
+import { spawnWave, spawnBoss, setHitboxDebug, PLAYER_HURT_R, PLAYER_HURT_H } from './enemies.js?v=14';
+import { Effects } from './effects.js?v=14';
+import { UI } from './ui.js?v=14';
+import { audio } from './audio.js?v=14';
+import { loadSave, persistSave, applyMissionResult, stageDef, isStageUnlocked, rankFor, nextRank, isUnlocked, applyPreset, sanitizeLoadout, MAIN_TRIGGERS, SUB_TRIGGERS } from './save.js?v=14';
+import { loadModels, getModelStatus } from './models.js?v=14';
 
 const canvas = document.getElementById('game-canvas');
 // Round-13 quality setting: 自動 / 高 / 低， persisted in localStorage
@@ -76,6 +76,7 @@ const game = {
     const def = stageDef(this.selectedStage);
     const fresh = spawnWave(scene, def.waves[this.waveIndex]);
     this.enemies.push(...fresh);
+    for (const e of fresh) this.effects.spawnBeacon(e.pos); // round-14: Gate-arrival light pillar + ring
     this.waveKills = 0; this.waveTarget = fresh.length; this.waveTotal = def.waves.length;
   },
   tickBoss(dt) { // Stage-3 second Rabbit: first at 50% HP, or 20s into the boss phase, or at once if the first died early
@@ -87,6 +88,7 @@ const game = {
       this.boss2Spawned = true;
       const b2 = spawnBoss(scene, new THREE.Vector3(64, 0, -84));
       this.enemies.push(b2); this.bossesAlive++;
+      this.effects.spawnBeacon(b2.pos, 0xffd94d);
       this.ui.centerMsg('⚠ ラービット増援！', 2200); audio.alarm();
     }
   },
@@ -102,8 +104,11 @@ const game = {
     const def = stageDef(this.selectedStage);
     this.phase = 'boss'; this.bossPhaseT = 0; this.boss2Spawned = def.boss.count < 2;
     this.boss = spawnBoss(scene, BOSS_POS); this.enemies.push(this.boss); this.bossesAlive = 1;
+    this.effects.spawnBeacon(BOSS_POS, 0xffd94d);
     if (def.boss.escorts > 0) { // Stage 2: Marmod guards beside the Rabbit
-      this.enemies.push(...spawnWave(scene, [['marmod', 69, -69], ['marmod', 83, -83]].slice(0, def.boss.escorts)));
+      const esc = spawnWave(scene, [['marmod', 69, -69], ['marmod', 83, -83]].slice(0, def.boss.escorts));
+      this.enemies.push(...esc);
+      for (const e of esc) this.effects.spawnBeacon(e.pos);
     }
     this.ui.centerMsg('⚠ ラービット出現', 2200); audio.alarm();
     this.ui.updateBossBar(this.boss);
@@ -129,6 +134,9 @@ const game = {
   finish(clear) { if (this.state !== 'playing') return; this.state = 'ended'; document.getElementById('touch-controls').classList.add('hidden'); const res = this.settleMission(clear); this.ui.showEnd(clear, this, res); },
 };
 window.__game = game;
+// Round-14 screenshot hook state (?shot=1 only — see the bottom of this
+// file). Declared here so animate() can read them from its first frame.
+let shotFreeze = false, shotCam = null;
 // Progression save (round-10): loadout + rank points + stage records.
 game.save = loadSave();
 game.loadout = game.save.loadout;
@@ -161,7 +169,7 @@ function applyQuality() {
 function initWorld() {
   const q = quality();
   renderer.toneMapping = THREE.ACESFilmicToneMapping; // richer late-afternoon color
-  renderer.toneMappingExposure = 1.12;
+  renderer.toneMappingExposure = 1.22;
   renderer.setPixelRatio(q === 'low' ? 1 : PR_STEPS[0]); // pixel ratio capped at min(dpr, 2)
   renderer.shadowMap.enabled = q !== 'low';
   world = buildWorld(scene, q === 'low' ? 'low' : 'high');
@@ -682,7 +690,7 @@ function animate() {
     game.player.update(dt, input, camYaw);
     game.triggers.update(dt, game.enemies);
     game.tickBoss(dt);
-    for (const e of game.enemies) e.update(dt, game);
+    if (!shotFreeze) for (const e of game.enemies) e.update(dt, game);
     game.enemies = game.enemies.filter(e => e.alive || e.isBoss === false ? e.alive : false);
     if (game.lockTarget && (!game.lockTarget.alive || game.lockTarget.pos.distanceTo(game.player.pos) > 35)) game.lockTarget = null; // lock drops on death / out of range
     // hostile projectiles
@@ -780,6 +788,7 @@ function animate() {
     camera.position.set(camPos.x + (Math.random() - .5) * shake * 0.5, camPos.y + (Math.random() - .5) * shake * 0.5, camPos.z);
     camera.lookAt(p.x, p.y + 1.6, p.z);
   }
+  if (shotCam) { camera.position.copy(shotCam.pos); camera.lookAt(shotCam.look); } // ?shot=1 stills only
   renderer.render(scene, camera);
 }
 animate();
@@ -789,3 +798,37 @@ animate();
 // this module was still loading.
 window.__moduleBooted = true;
 if (window.__startRequested) startGame();
+
+// ---------- round-14 screenshot hook (?shot=1 ONLY) ----------
+// Inert in normal play (no query param, no window.__shot). The headless
+// screenshot harness uses it to: start a mission instantly, freeze the
+// soldiers mid-scene, stage a one-of-each line-up beside the player, and
+// pin the camera for close-ups. Purely a visual-review aid for stills.
+if (new URLSearchParams(location.search).get('shot') === '1') {
+  window.__shot = {
+    game,
+    status: () => getModelStatus(),
+    usingGLB: () => !!(game.player && game.player.usingGLB),
+    start: () => startGame(),
+    freeze: (v = true) => { shotFreeze = v; },
+    cam: (x, y, z, lx, ly, lz) => { shotCam = { pos: new THREE.Vector3(x, y, z), look: new THREE.Vector3(lx, ly, lz) }; },
+    camOff: () => { shotCam = null; },
+    lineup: () => {
+      const P = game.player.pos;
+      const fresh = spawnWave(scene, [
+        ['marmod', P.x - 4.6, P.z - 3.4],
+        ['rabbit', P.x - 1.6, P.z - 4.4],
+        ['bamster', P.x + 3.4, P.z - 4.0],
+        ['ilgar', P.x + 0.8, P.z - 5.4],
+      ]);
+      for (const e of fresh) {
+        if (e.type === 'ilgar') e.pos.y = 5.4;
+        e.spawnT = 0; e.group.scale.setScalar(1);
+        e.group.rotation.y = Math.atan2(P.x - e.pos.x, P.z - e.pos.z); // face the player
+        game.enemies.push(e);
+      }
+      shotFreeze = true;
+      return fresh.length;
+    },
+  };
+}

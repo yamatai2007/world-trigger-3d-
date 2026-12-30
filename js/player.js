@@ -2,9 +2,9 @@
 // parts are pivot groups animated in code: idle / run / dash lean / jump / attack poses.
 // Toon Lambert materials + BackSide outline shells on main parts.
 import * as THREE from 'three';
-import { groundHeightAt, collidesAt, WORLD_SIZE } from './world.js?v=13';
-import { audio } from './audio.js?v=13';
-import { getModel } from './models.js?v=13';
+import { groundHeightAt, collidesAt, WORLD_SIZE } from './world.js?v=14';
+import { audio } from './audio.js?v=14';
+import { getModel } from './models.js?v=14';
 
 // Player hurtbox (round-9): ONE consistent cylinder used by every
 // enemy-side damage test (enemy melee strikes, Ilgar bombs, hostile
@@ -121,6 +121,41 @@ export function buildAgentModel() {
   return refs;
 }
 
+// Round-14 toon conversion for GLB materials: Blender exports
+// MeshStandardMaterial, which under the warm sun read as muddy
+// near-black boxes (the "Minecraft" verdict). Converted here to the
+// same cel grammar as the procedural model: MeshToonMaterial with the
+// shared 4-step gradient for lit parts, flat MeshBasicMaterial for the
+// emissive Trion glow parts, plus a BackSide outline hull (dark navy)
+// on every substantial part so the silhouette pops like anime key art.
+const HULL_MAT = new THREE.MeshBasicMaterial({ color: 0x0d1522, side: THREE.BackSide });
+function toonifyGLB(root, withHulls) {
+  root.traverse(o => {
+    if (!o.isMesh || o.userData.hull) return;
+    const mt = o.material;
+    if (mt && mt.isMeshStandardMaterial) {
+      const e = mt.emissive, glow = e && (mt.emissiveIntensity || 0) > 0.05 && (e.r + e.g + e.b) > 0.05;
+      if (glow) {
+        o.material = new THREE.MeshBasicMaterial({ color: e.clone().multiplyScalar(Math.min(1.7, mt.emissiveIntensity || 1)) });
+        o.userData.glow = true;
+      } else {
+        o.material = new THREE.MeshToonMaterial({ color: mt.color, gradientMap: _grad });
+      }
+    }
+    if (withHulls && !o.userData.glow) {
+      o.geometry.computeBoundingBox();
+      const s = new THREE.Vector3(); o.geometry.boundingBox.getSize(s); s.multiply(o.scale);
+      const c = [s.x, s.y, s.z].sort((a, b) => b - a);
+      if (c[0] > 0.28 && c[1] > 0.1) {
+        const hull = new THREE.Mesh(o.geometry, HULL_MAT);
+        hull.scale.setScalar(1.055);
+        hull.userData.hull = true;
+        o.add(hull);
+      }
+    }
+  });
+}
+
 // Round-11 GLB rig adapter: maps the Blender model's named nodes
 // (tools/model_player.py) onto the same refs shape buildAgentModel()
 // returns, plus the two-segment joints (armL2/legL2/...) and the
@@ -194,7 +229,8 @@ export class Player {
     const clone = src.clone(true);
     const refs = buildGLBRefs(clone);
     if (!refs) return false;
-    clone.traverse(o => { if (o.isMesh) o.castShadow = true; });
+    toonifyGLB(clone, true); // round-14: cel materials + outline hulls
+    clone.traverse(o => { if (o.isMesh && !o.userData.hull) o.castShadow = true; });
     this.group.remove(this.modelGroup);
     this.group.add(clone);
     this.modelGroup = clone;
@@ -235,7 +271,10 @@ export class Player {
     if (this.shielding && this.trion > 0) { dmg *= 0.22; this.trion = Math.max(0, this.trion - dmg * 0.35); this.effects.burst(this.pos.clone().setY(this.pos.y + 1.2), 0xa9ffd0, 5, 2.5, 0.3, 0); audio.shieldUp(); }
     this.hp -= dmg; this.iframes = 0.45; this.combo = 0;
     this.effects.damageNumber(this.pos.clone().setY(this.pos.y + 2.1), dmg, game.camera, 'hurt');
-    this.effects.burst(this.pos.clone().setY(this.pos.y + 1.1), 0xff8866, 9, 3.4, 0.45);
+    // Round-14 canon: a wounded Trion body leaks Trion — green-white
+    // cubes spray from the hit, not orange sparks.
+    this.effects.burst(this.pos.clone().setY(this.pos.y + 1.1), 0xd8ffe9, 7, 3.2, 0.5, -5);
+    this.effects.burst(this.pos.clone().setY(this.pos.y + 1.1), 0xffffff, 3, 2.4, 0.4, -5);
     this.effects.addShake(0.22); audio.hurt();
     this.effects.buzz(30, true); // hurt thump (mobile haptics)
     if (fromPos && game.ui?.showDamageDir) game.ui.showDamageDir(fromPos, game); // red edge chevron toward the attacker

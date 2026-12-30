@@ -6,7 +6,9 @@ const MAX_PARTICLES = 900;
 // Round-13: the instanced cubes were capped, but rings / streaks /
 // ghosts / damage-number DOM nodes were not — long fights accumulated
 // them. Hard caps now; the oldest entry is disposed to make room.
-const MAX_RINGS = 42, MAX_STREAKS = 60, MAX_GHOSTS = 10, MAX_DMG_NODES = 24;
+const MAX_RINGS = 42, MAX_STREAKS = 60, MAX_GHOSTS = 10, MAX_DMG_NODES = 24, MAX_BEAMS = 24;
+const BEAM_GEO = new THREE.CylinderGeometry(0.55, 0.9, 7.5, 12, 1, true);
+const FLASH_GEO = new THREE.SphereGeometry(1, 12, 9);
 
 export class Effects {
   constructor(scene) {
@@ -25,6 +27,7 @@ export class Effects {
     this.cutinText = document.getElementById('cutin-text');
     this.layer = document.getElementById('damage-layer');
     this.rings = [];
+    this.beams = []; // round-14: spawn pillars + death core flashes (shared geos)
     this.streaks = []; // speed lines (round-9): thin stretched boxes, own list
     this.particleScale = 1; // quality manager (main.js): 0.5 at the lowest step
   }
@@ -69,6 +72,24 @@ export class Effects {
     if (!force && now - (this._buzzT || -1e9) < 70) return;
     this._buzzT = now;
     try { if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(pattern); } catch {}
+  }
+  pushBeam(entry) {
+    if (this.beams.length >= MAX_BEAMS) { const old = this.beams.shift(); this.scene.remove(old.m); old.m.material.dispose(); }
+    this.beams.push(entry);
+  }
+  // Round-14 canon: an enemy materializes under a pillar of light with
+  // an expanding ground ring (the Gate-arrival read).
+  spawnBeacon(pos, color = 0xbfefff) {
+    const m = new THREE.Mesh(BEAM_GEO, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+    m.position.set(pos.x, 3.75, pos.z);
+    this.scene.add(m); this.pushBeam({ m, life: 0.85, maxLife: 0.85, grow: 0 });
+    this.ring(pos, color, 3.4);
+  }
+  // Round-14 canon: the core flashes once, bright, as the body breaks.
+  coreFlash(pos, color = 0xc8ff4d) {
+    const m = new THREE.Mesh(FLASH_GEO, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+    m.position.copy(pos); m.scale.setScalar(0.35);
+    this.scene.add(m); this.pushBeam({ m, life: 0.3, maxLife: 0.3, grow: 5.2 });
   }
   ring(pos, color = 0x9fe8ff, maxR = 3) {
     const m = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 40), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, side: THREE.DoubleSide }));
@@ -169,6 +190,14 @@ export class Effects {
       if (!r.fadeOnly) { r.r += dt * 14; r.m.scale.setScalar(Math.min(r.maxR, r.r)); }
       r.m.material.opacity = Math.max(0, r.life * 2.2);
       if (r.life <= 0) { this.scene.remove(r.m); r.m.geometry.dispose(); r.m.material.dispose(); this.rings.splice(i, 1); }
+    }
+    // beams / core flashes: fade out; flashes also expand
+    for (let i = this.beams.length - 1; i >= 0; i--) {
+      const b = this.beams[i]; b.life -= dt;
+      const k = Math.max(0, b.life / b.maxLife);
+      b.m.material.opacity = (b.grow ? 0.95 : 0.5) * k;
+      if (b.grow) b.m.scale.setScalar(0.35 + (1 - k) * b.grow * 0.3);
+      if (b.life <= 0) { this.scene.remove(b.m); b.m.material.dispose(); this.beams.splice(i, 1); }
     }
     // speed-line streaks: drift along their direction while fading
     for (let i = this.streaks.length - 1; i >= 0; i--) {

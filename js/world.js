@@ -43,24 +43,24 @@ export function buildWorld(scene, quality) {
   // Sky / fog / time-of-day lighting — SUNSET anime grade (round-8):
   // deep blue zenith -> pink band -> orange horizon, warm-tinted sun.
   scene.background = new THREE.Color(0xf2a56b); // dome covers it; kept as fallback
-  scene.fog = new THREE.Fog(0xdba98c, 55, quality === 'high' ? 210 : 150);
+  scene.fog = new THREE.Fog(0xecc9a3, 60, quality === 'high' ? 230 : 160);
   { // gradient sky dome (orange-pink horizon -> blue zenith)
     const cv = document.createElement('canvas'); cv.width = 4; cv.height = 256;
     const c = cv.getContext('2d'); const gr = c.createLinearGradient(0, 0, 0, 256);
-    gr.addColorStop(0, '#2f5d94'); gr.addColorStop(0.42, '#7aa7d4'); gr.addColorStop(0.64, '#d9a8bc'); gr.addColorStop(0.8, '#ffc98f'); gr.addColorStop(0.92, '#ff9e66'); gr.addColorStop(1, '#ff8a52');
+    gr.addColorStop(0, '#3a6ea8'); gr.addColorStop(0.42, '#93bde0'); gr.addColorStop(0.64, '#e5bccd'); gr.addColorStop(0.8, '#ffd6a3'); gr.addColorStop(0.92, '#ffab72'); gr.addColorStop(1, '#ff955c');
     c.fillStyle = gr; c.fillRect(0, 0, 4, 256);
     const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
     const dome = new THREE.Mesh(new THREE.SphereGeometry(430, 20, 12), new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, fog: false }));
     world.add(dome);
   }
-  const sun = new THREE.DirectionalLight(0xffc182, 1.75); // longer, warmer directional tint
+  const sun = new THREE.DirectionalLight(0xffc182, 2.0); // longer, warmer directional tint
   sun.position.set(60, 90, 35);
   // Round-13 perf: shadow map 2048 -> 1024 and the static frustum
   // tightened from +/-110 to the town core (+/-80, far 240) — crisper
   // texel density where the fighting actually happens, half the
   // shadow-render cost. main.js toggles sun.castShadow per quality.
   if (quality === 'high') { sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024); sun.shadow.camera.left = -80; sun.shadow.camera.right = 80; sun.shadow.camera.top = 80; sun.shadow.camera.bottom = -80; sun.shadow.camera.far = 240; sun.shadow.bias = -0.0006; }
-  scene.add(sun); scene.add(new THREE.HemisphereLight(0xffd2a0, 0x4a4038, 0.7));
+  scene.add(sun); scene.add(new THREE.HemisphereLight(0xfff3e0, 0x6b7280, 1.3));
   world.userData.sun = sun;
   // Sun disc + clouds (fake sky interest)
   const sunDisc = new THREE.Mesh(new THREE.CircleGeometry(11, 24), new THREE.MeshBasicMaterial({ color: 0xffe9b8, fog: false }));
@@ -91,19 +91,25 @@ export function buildWorld(scene, quality) {
   world.userData.clouds = clouds;
 
   // Ground: asphalt-ish with slightly reflective sheen plane + grass margins
-  const asphaltTex = noiseTexture('#596068', ['#454b52', '#6d757e', '#3c4148', '#7b838c']); asphaltTex.repeat.set(26, 26);
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(420, 420), new THREE.MeshStandardMaterial({ color: 0xbfc5cc, map: asphaltTex, roughness: 0.55, metalness: 0.25 }));
+  const asphaltTex = noiseTexture('#787f88', ['#646a72', '#8b929b', '#585e66', '#99a0a9']); asphaltTex.repeat.set(26, 26);
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(420, 420), new THREE.MeshStandardMaterial({ color: 0xe9edf2, map: asphaltTex, roughness: 0.92, metalness: 0.0 }));
   ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; world.add(ground);
   const grassTex = noiseTexture('#4d7a44', ['#3e6536', '#5d8c50', '#699c58']); grassTex.repeat.set(30, 30);
   const grass = new THREE.Mesh(new THREE.PlaneGeometry(420, 420), new THREE.MeshToonMaterial({ color: 0xd8e6d0, map: grassTex, gradientMap: _grad }));
   grass.rotation.x = -Math.PI / 2; grass.position.y = -0.03; world.add(grass);
-  // Streets grid (dark strips + center lines)
-  const roadMat = toon(0x33373d), lineMat = new THREE.MeshBasicMaterial({ color: 0xd8d8c8 });
+  // Streets grid (lighter asphalt strips + pale sidewalks + center lines)
+  const roadMat = toon(0x565d66), lineMat = new THREE.MeshBasicMaterial({ color: 0xe8e8da });
+  const walkMat = toon(0xa7adb5);
   for (let i = -3; i <= 3; i++) {
     for (const rot of [0, 1]) {
       const road = new THREE.Mesh(new THREE.PlaneGeometry(200, 7), roadMat);
       road.rotation.x = -Math.PI / 2; road.rotation.z = rot ? Math.PI / 2 : 0;
       road.position.set(rot ? i * 28 : 0, 0.02, rot ? 0 : i * 28); road.receiveShadow = true; world.add(road);
+      for (const sd of [-1, 1]) { // sidewalk strips flanking the asphalt
+        const walk = new THREE.Mesh(new THREE.PlaneGeometry(200, 1.5), walkMat);
+        walk.rotation.x = -Math.PI / 2; walk.rotation.z = rot ? Math.PI / 2 : 0;
+        walk.position.set(rot ? i * 28 + sd * 4.25 : 0, 0.03, rot ? 0 : i * 28 + sd * 4.25); walk.receiveShadow = true; world.add(walk);
+      }
       for (let d = -95; d < 95; d += 8) { const l = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 0.35), lineMat); l.rotation.x = -Math.PI / 2; l.rotation.z = rot ? Math.PI / 2 : 0; l.position.set(rot ? i * 28 : d, 0.04, rot ? d : i * 28); world.add(l); }
     }
   }
@@ -280,11 +286,15 @@ export function buildWorld(scene, quality) {
     for (const sx of [-5.4, 5.4]) { const zs = poleTops[String(sx)]; for (let i = 0; i + 1 < zs.length; i++) sagLine(new THREE.Vector3(sx, 6.05, zs[i]), new THREE.Vector3(sx, 6.05, zs[i + 1]), 0.75); }
     for (const cz2 of [-14, 42]) sagLine(new THREE.Vector3(-5.4, 6.05, cz2), new THREE.Vector3(5.4, 6.05, cz2), 0.85); // spans across the street
   }
-  // Trees
+  // Trees (round-14: 2-3 offset canopy blobs + hue variance per tree)
+  const treeGreens = [0x3f7040, 0x4c8148, 0x386636].map(c => toon(c));
   for (let i = 0; i < 40; i++) {
     const x = (rnd() - .5) * 180, z = (rnd() - .5) * 180; if (Math.abs(x % 28) < 5 || Math.abs(z % 28) < 5) continue;
     box(0.4, 2.2, 0.4, 0x6b4a2e, x, 1.1, z, world, false);
-    const leaf = new THREE.Mesh(new THREE.SphereGeometry(1.9, 8, 6), toon(0x3f7040)); leaf.position.set(x, 3.6, z); leaf.castShadow = true; world.add(leaf);
+    const gm = treeGreens[i % treeGreens.length];
+    const leaf = new THREE.Mesh(new THREE.SphereGeometry(1.9, 8, 6), gm); leaf.position.set(x, 3.6, z); leaf.castShadow = true; world.add(leaf);
+    const leaf2 = new THREE.Mesh(new THREE.SphereGeometry(1.25, 8, 6), gm); leaf2.position.set(x + 0.9, 3.0, z + 0.4); leaf2.castShadow = true; world.add(leaf2);
+    const leaf3 = new THREE.Mesh(new THREE.SphereGeometry(0.95, 8, 6), gm); leaf3.position.set(x - 0.8, 3.3, z - 0.5); world.add(leaf3);
   }
   // Town density (round-10): parked cars + a street-tree row along the
   // central streets. Placed AFTER every rnd() consumer above, so the
@@ -293,14 +303,14 @@ export function buildWorld(scene, quality) {
   // Geometries/materials are shared — 19 cars x 6 meshes + 14 trees x 3.
   {
     const carBodyGeo = new THREE.BoxGeometry(1.8, 0.55, 4.3);
-    const carCabinGeo = new THREE.BoxGeometry(1.6, 0.5, 2.1);
+    const carCabinGeo = new THREE.SphereGeometry(1, 14, 10); // round-14: rounded glass cabin dome
     const carWheelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.24, 10);
     const carGlassMat = toon(0x27384a), carWheelMat = toon(0x1c1f24);
     const carMats = [0xc23b2e, 0x2e5fc2, 0xd8d8d8, 0x3a3f45, 0xe0a52e].map(c => toon(c));
     const addCar = (x, z, alongX, ci) => {
       const g = new THREE.Group(); g.position.set(x, 0, z); if (alongX) g.rotation.y = Math.PI / 2;
       const body = new THREE.Mesh(carBodyGeo, carMats[ci % carMats.length]); body.position.y = 0.58; body.castShadow = true; g.add(body);
-      const cabin = new THREE.Mesh(carCabinGeo, carGlassMat); cabin.position.set(0, 1.08, -0.2); cabin.castShadow = true; g.add(cabin);
+      const cabin = new THREE.Mesh(carCabinGeo, carGlassMat); cabin.scale.set(0.82, 0.32, 1.05); cabin.position.set(0, 0.82, -0.2); cabin.castShadow = true; g.add(cabin);
       for (const [wx, wz] of [[-0.85, 1.45], [0.85, 1.45], [-0.85, -1.45], [0.85, -1.45]]) {
         const w = new THREE.Mesh(carWheelGeo, carWheelMat); w.rotation.z = Math.PI / 2; w.position.set(wx, 0.34, wz); g.add(w);
       }

@@ -13,8 +13,8 @@
 // Meteor explosive), blade combos resolved here. All damage uses the
 // round-9 hurtbox tests.
 import * as THREE from 'three';
-import { audio } from './audio.js?v=13';
-import { MAIN_TRIGGERS, defaultLoadout, mainDef } from './save.js?v=13';
+import { audio } from './audio.js?v=14';
+import { MAIN_TRIGGERS, defaultLoadout, mainDef } from './save.js?v=14';
 
 // Back-compat export: the main-pool catalog (ui.js used to import this).
 export const TRIGGERS = MAIN_TRIGGERS;
@@ -43,7 +43,7 @@ export class TriggerSystem {
     const wire = new THREE.Mesh(new THREE.CircleGeometry(1.32, 6), new THREE.MeshBasicMaterial({ color: 0xeafff0, transparent: true, opacity: 0.9, wireframe: true, depthWrite: false }));
     wire.position.copy(this.shieldWall.position);
     this.shieldWall.userData.wire = wire;
-    const dome = new THREE.Mesh(new THREE.SphereGeometry(1.6, 18, 12), new THREE.MeshBasicMaterial({ color: 0x8ff7b6, transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false }));
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(1.6, 18, 12), new THREE.MeshBasicMaterial({ color: 0x8ff7b6, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false }));
     this.shieldDomeMat = dome.material; // round-9: Raygust shield-form recolors wall+wire+dome together
     this.shieldGroup.add(this.shieldWall, wire, dome);
     this.shieldGroup.visible = false;
@@ -90,7 +90,7 @@ export class TriggerSystem {
       kogetsu: mk(g => {
         const b = new THREE.Mesh(new THREE.BoxGeometry(0.055, 1.15, 0.19), basic(0xffd94d, .95)); b.position.y = -0.62; g.add(b);
         const tip = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.55, 0.15), basic(0xffd94d, .95)); tip.position.set(0, -1.38, 0.05); tip.rotation.x = 0.22; g.add(tip);
-        const core = new THREE.Mesh(new THREE.BoxGeometry(0.02, 1.62, 0.07), basic(0xfffbe8, 1)); core.position.set(0, -0.86, 0); core.rotation.x = 0.06; g.add(core);
+        const core = new THREE.Mesh(new THREE.BoxGeometry(0.038, 1.62, 0.075), basic(0xfffdf4, 1)); core.position.set(0, -0.86, 0); core.rotation.x = 0.06; g.add(core);
         const h = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.3, 0.09), new THREE.MeshLambertMaterial({ color: 0x222a38 })); g.add(h);
       }),
       // Scorpion: thinner, quicker blade

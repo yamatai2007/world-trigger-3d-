@@ -1,9 +1,9 @@
 // enemies.js — Procedural Trion soldiers with distinct silhouettes + AI.
 // Marmod (burrow melee) / Bamster (charge) / Ilgar (flying bomber) / Rabbit (boss).
 import * as THREE from 'three';
-import { audio } from './audio.js?v=13';
-import { groundHeightAt, getColliders } from './world.js?v=13';
-import { getModel } from './models.js?v=13';
+import { audio } from './audio.js?v=14';
+import { groundHeightAt, getColliders } from './world.js?v=14';
+import { getModel } from './models.js?v=14';
 
 // Player hurtbox (round-9): ONE consistent cylinder for every enemy-side
 // damage test — radius 0.55, height 1.7 (see player.js PLAYER_HURT_R/H).
@@ -23,6 +23,28 @@ function sph(r, c, x, y, z, parent, w = 10, h = 8) { const m = new THREE.Mesh(ne
 // Fresnel rim shell (round-5 graphics): a slightly larger BackSide copy of
 // each outlined main part, additive shader — glows only near the silhouette
 // so Trion soldiers pop against the city, anime-style. One shared material.
+// Round-14 toon conversion for GLB materials (same cel grammar as
+// player.js): MeshStandardMaterial from Blender read as muddy brown
+// boxes under the warm sun, so lit parts become MeshToonMaterial with
+// the shared 4-step gradient and emissive Trion parts become flat
+// MeshBasicMaterial. The Rabbit also gets BackSide outline hulls.
+const HULL_MAT = new THREE.MeshBasicMaterial({ color: 0x0d1522, side: THREE.BackSide });
+function toonMat(mt) {
+  const e = mt.emissive, glow = e && (mt.emissiveIntensity || 0) > 0.05 && (e.r + e.g + e.b) > 0.05;
+  if (glow) return new THREE.MeshBasicMaterial({ color: e.clone().multiplyScalar(Math.min(1.7, mt.emissiveIntensity || 1)) });
+  return new THREE.MeshToonMaterial({ color: mt.color, gradientMap: _grad });
+}
+function addHull(o) {
+  o.geometry.computeBoundingBox();
+  const s = new THREE.Vector3(); o.geometry.boundingBox.getSize(s); s.multiply(o.scale);
+  const c = [s.x, s.y, s.z].sort((a, b) => b - a);
+  if (c[0] > 0.3 && c[1] > 0.11) {
+    const hull = new THREE.Mesh(o.geometry, HULL_MAT);
+    hull.scale.setScalar(1.05);
+    hull.userData.hull = true;
+    o.add(hull);
+  }
+}
 function rimMaterial(color) {
   return new THREE.ShaderMaterial({
     uniforms: { c: { value: new THREE.Color(color) } },
@@ -206,6 +228,11 @@ export class Enemy {
       o.castShadow = true;
       if (Array.isArray(o.material)) o.material = o.material.map(mt => mt && mt.clone ? mt.clone() : mt);
       else if (o.material && o.material.clone) o.material = o.material.clone();
+      // Round-14: cel-convert the (cloned) materials; hulls on Rabbit only.
+      if (Array.isArray(o.material)) o.material = o.material.map(mt => mt && mt.isMeshStandardMaterial ? toonMat(mt) : mt);
+      else if (o.material && o.material.isMeshStandardMaterial) o.material = toonMat(o.material);
+      if (this.type === 'rabbit' && !(o.material && o.material.isMeshBasicMaterial)) addHull(o);
+      if (o.userData.hull) o.castShadow = false;
     });
     this.animParts = {};
     this.rigRoot = clone;
@@ -227,6 +254,7 @@ export class Enemy {
     game.effects.damageNumber(this.pos.clone().setY(this.pos.y + this.aimHeight + 0.8), dmg, game.camera, crit ? 'crit' : '');
     const hitPos = this.pos.clone().setY(this.pos.y + this.aimHeight);
     game.effects.burst(hitPos, this.isBoss ? 0xffd94d : 0xc8ff4d, crit ? 10 : 5, 3, 0.4);
+    game.effects.burst(hitPos, 0xe8fff0, crit ? 6 : 4, 2.2, 0.5, -4); // round-14 canon: damage leaks Trion — green-white cubes spray from the wound
     game.effects.shards(hitPos, crit ? 0xffd94d : 0xffe9b0, crit ? 7 : 4); // chunky cube shards on impact
     game.effects.buzz(10); // haptic tick on a landed hit (throttled inside)
     audio.hit();
@@ -281,6 +309,7 @@ export class Enemy {
     // Death = the Trion body loses cohesion and dissolves into cubes:
     // a fast spark burst plus slow, chunky gold/blue cubes drifting apart.
     const center = this.pos.clone().setY(this.pos.y + this.aimHeight);
+    game.effects.coreFlash(center, this.isBoss ? 0xffd94d : 0xc8ff4d); // round-14: brief core flash as the body breaks
     game.effects.burst(center, 0x9fe8ff, this.isBoss ? 46 : 20, this.isBoss ? 8 : 5.5, 0.95);
     game.effects.cubeDissolve(center, 0xffcf3f, this.isBoss ? 22 : 12);
     game.effects.cubeDissolve(center, 0x9fe8ff, this.isBoss ? 10 : 5);
