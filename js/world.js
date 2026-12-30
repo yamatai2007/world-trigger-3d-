@@ -122,10 +122,25 @@ export function buildWorld(scene, quality) {
 
   // Buildings: blocks between streets, varied heights/colors, rooftop props + window strips
   const palette = [0xb8bcc2, 0x9fb4c4, 0xc7b299, 0xa8b8a0, 0xc2c8d4, 0xb09a8c];
-  const winMat = new THREE.MeshBasicMaterial({ color: 0xbfd9e8 });
-  const winLitMat = new THREE.MeshBasicMaterial({ color: 0xffe2a0 }); // warm lit windows (late-afternoon offices)
-  const winDarkMat = new THREE.MeshBasicMaterial({ color: 0x27384a });
+  // Round-15: windows carry a drawn FRAME + mullions (canvas texture)
+  // so they read as inset windows instead of flat color chips — the
+  // same three shared materials dress every window plane in the city.
+  function windowTexture(pane, frame) {
+    const cv = document.createElement('canvas'); cv.width = 128; cv.height = 84;
+    const c = cv.getContext('2d');
+    c.fillStyle = frame; c.fillRect(0, 0, 128, 84);
+    c.fillStyle = pane; c.fillRect(9, 9, 110, 66);
+    const gr = c.createLinearGradient(0, 9, 0, 75); gr.addColorStop(0, 'rgba(255,255,255,0.20)'); gr.addColorStop(0.5, 'rgba(255,255,255,0)');
+    c.fillStyle = gr; c.fillRect(9, 9, 110, 66);
+    c.fillStyle = frame; c.fillRect(60, 9, 8, 66); c.fillRect(9, 38, 110, 7); // mullions
+    c.strokeStyle = 'rgba(0,0,0,0.35)'; c.lineWidth = 3; c.strokeRect(9, 9, 110, 66);
+    const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
+  }
+  const winMat = new THREE.MeshBasicMaterial({ map: windowTexture('#bfd9e8', '#5d6a76') });
+  const winLitMat = new THREE.MeshBasicMaterial({ map: windowTexture('#ffe2a0', '#6b5a41') }); // warm lit windows (late-afternoon offices)
+  const winDarkMat = new THREE.MeshBasicMaterial({ map: windowTexture('#27384a', '#39434e') });
   const buildingFaces = []; // {x,z,d,h} south faces, for shop signs below
+  const rooftops = []; // {x,z,w,d,h} flat-building roofs, for the round-15 props pass
   let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   // Pitched-roof HOUSES (round-8): Japanese residential Mikado City — a
   // house is a low box + two sloped roof slabs + triangle gables, in a few
@@ -166,7 +181,29 @@ export function buildWorld(scene, quality) {
     }
     colliders.push({ minX: cx - w / 2, maxX: cx + w / 2, minZ: cz - d / 2, maxZ: cz + d / 2, height: h });
     buildingFaces.push({ x: cx, z: cz + d / 2, w, h });
+    rooftops.push({ x: cx, z: cz, w, d, h });
     void b;
+  }
+  // Round-15 rooftop dressing (VISUAL ONLY — colliders unchanged, and
+  // a separate seeded RNG so the layout sequence above is untouched):
+  // AC units with fan discs, water tanks on the tall blocks, antennas.
+  let seed2 = 1234567; const rnd2 = () => (seed2 = (seed2 * 16807) % 2147483647) / 2147483647;
+  for (const r of rooftops) {
+    const n = 1 + ((rnd2() * 2) | 0);
+    for (let i = 0; i < n; i++) {
+      const px = r.x + (rnd2() - .5) * Math.max(2, r.w - 4), pz = r.z + (rnd2() - .5) * Math.max(2, r.d - 4);
+      const kind = rnd2();
+      if (kind < 0.5) { // AC unit + fan disc
+        box(1.5, 0.8, 1.1, 0x9aa2ab, px, r.h + 0.7, pz, world, false);
+        const fan = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.08, 14), toon(0x565e66)); fan.position.set(px, r.h + 1.14, pz); world.add(fan);
+      } else if (kind < 0.78 && r.h > 16) { // water tank
+        const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.85, 1.7, 14), toon(0x8b939c)); tank.position.set(px, r.h + 1.45, pz); tank.castShadow = true; world.add(tank);
+        const cap = new THREE.Mesh(new THREE.ConeGeometry(0.95, 0.5, 14), toon(0x6e767f)); cap.position.set(px, r.h + 2.55, pz); world.add(cap);
+      } else { // antenna mast
+        const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 2.6, 6), toon(0x4c545c)); mast.position.set(px, r.h + 1.6, pz); world.add(mast);
+        box(1.1, 0.06, 0.06, 0x4c545c, px, r.h + 2.5, pz, world, false);
+      }
+    }
   }
   // Shop signs on a handful of south faces (canvas-texture billboards)
   const signTexts = [['三門市', '#1c4d7a'], ['BORDER', '#0d2f4a'], ['カフェ', '#6b4226'], ['書店', '#33523a'], ['ラーメン', '#7a2e22'], ['コンビニ', '#1f6b4a'], ['病院', '#5a6270'], ['駅前通り', '#444c66']];

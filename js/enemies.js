@@ -1,9 +1,10 @@
 // enemies.js — Procedural Trion soldiers with distinct silhouettes + AI.
 // Marmod (burrow melee) / Bamster (charge) / Ilgar (flying bomber) / Rabbit (boss).
 import * as THREE from 'three';
-import { audio } from './audio.js?v=14';
-import { groundHeightAt, getColliders } from './world.js?v=14';
-import { getModel } from './models.js?v=14';
+import { audio } from './audio.js?v=15';
+import { groundHeightAt, getColliders } from './world.js?v=15';
+import { getModel } from './models.js?v=15';
+import { makeBlobShadow } from './effects.js?v=15';
 
 // Player hurtbox (round-9): ONE consistent cylinder for every enemy-side
 // damage test — radius 0.55, height 1.7 (see player.js PLAYER_HURT_R/H).
@@ -87,6 +88,10 @@ export class Enemy {
       ilgar: { hp: 60, speed: 5.2, dmg: 6, radius: 1.3, aim: 0.4, score: 300, hurtR: 2.0, hurtH: 1.6, hurtBaseY: -1.1 },
       rabbit: { hp: 620, speed: 5.4, dmg: 12, radius: 1.35, aim: 1.5, score: 2000, hurtR: 0.75, hurtH: 3.2, hurtBaseY: 0 },
     }[type];
+    // Round-15 blob shadow (grounds the body; Ilgar's fades with altitude)
+    this.blobR = { marmod: 1.25, bamster: 2.3, ilgar: 2.6, rabbit: 1.1 }[type];
+    this.blob = makeBlobShadow(this.blobR, 0.34); scene.add(this.blob);
+    this.blob.position.set(pos.x, 0.05, pos.z);
     this.mode = 'approach'; this.modeT = 0; this.windup = 0; this.flinchT = 0;
     this.wanderT = 0; this.wanderTarget = pos.clone(); // Bagworm-cloak wander (round-10)
     Object.assign(this, { maxHp: stats.hp, hp: stats.hp, speed: stats.speed, dmg: stats.dmg, radius: stats.radius, aimHeight: stats.aim, score: stats.score, hurtR: stats.hurtR, hurtH: stats.hurtH, hurtBaseY: stats.hurtBaseY });
@@ -330,6 +335,7 @@ export class Enemy {
   // are safe too — only the HP sprite's own canvas map is released.
   dispose() {
     if (this.disposed) return; this.disposed = true;
+    if (this.blob) { if (this.blob.parent) this.blob.parent.remove(this.blob); this.blob.material.dispose(); this.blob = null; }
     if (this.group.parent) this.group.parent.remove(this.group);
     this.group.traverse(o => {
       if (!o.isMesh && !o.isSprite) return;
@@ -344,6 +350,14 @@ export class Enemy {
   }
   update(dt, game) {
     if (!this.alive) return;
+    if (this.blob) { // blob shadow tracks the surface below (see player.js)
+      const gy = groundHeightAt(this.pos.x, this.pos.z, this.pos.y + 1);
+      const h = Math.max(0, this.pos.y - gy);
+      this.blob.position.set(this.pos.x, gy + 0.05, this.pos.z);
+      const f = THREE.MathUtils.clamp(1.15 - h * 0.07, 0.3, 1);
+      this.blob.material.opacity = 0.34 * f;
+      this.blob.scale.setScalar(this.blobR * (1 + (1 - f) * 0.5));
+    }
     // Spawn-in: assemble from Trion cubes over 0.6s; no AI while forming.
     if (this.spawnT > 0) {
       this.spawnT -= dt;

@@ -2,9 +2,10 @@
 // parts are pivot groups animated in code: idle / run / dash lean / jump / attack poses.
 // Toon Lambert materials + BackSide outline shells on main parts.
 import * as THREE from 'three';
-import { groundHeightAt, collidesAt, WORLD_SIZE } from './world.js?v=14';
-import { audio } from './audio.js?v=14';
-import { getModel } from './models.js?v=14';
+import { groundHeightAt, collidesAt, WORLD_SIZE } from './world.js?v=15';
+import { audio } from './audio.js?v=15';
+import { getModel } from './models.js?v=15';
+import { makeBlobShadow } from './effects.js?v=15';
 
 // Player hurtbox (round-9): ONE consistent cylinder used by every
 // enemy-side damage test (enemy melee strikes, Ilgar bombs, hostile
@@ -27,36 +28,22 @@ function part(geo, color, x, y, z, parent, outline = false) {
 
 export function buildAgentModel() {
   const g = new THREE.Group();
-  // Anime palette (round-8): deep-navy Border jacket, WHITE trim lines
-  // (the anime uniform's piping), gold kept only for the belt buckle.
-  const suit = 0x1f2739, trim = 0xf0f3f6, accent = 0xe8b13a, skin = 0xf2c9a4, hairC = 0x2e2119;
+  // Jin Yuichi palette (round-15, docs/jin-reference.md): Tamakoma
+  // BLUE jersey, black sleeve stripes, white T-shirt, DARK BROWN pants,
+  // black boots, reddish-brown swept-back hair.
+  const suit = 0x2e6bc4, trim = 0x22508f, accent = 0x14161c, skin = 0xf2c9a4, hairC = 0x6e4530;
   const hips = new THREE.Group(); hips.position.y = 1.04; g.add(hips); // heroic proportions: longer legs, smaller head
-  part(new THREE.BoxGeometry(0.42, 0.24, 0.26), suit, 0, 0, 0, hips, true); // pelvis
+  part(new THREE.BoxGeometry(0.42, 0.24, 0.26), 0x4b3524, 0, 0, 0, hips, true); // pelvis (pants)
   const torso = new THREE.Group(); torso.position.y = 0.1; hips.add(torso);
   part(new THREE.BoxGeometry(0.5, 0.56, 0.3), suit, 0, 0.3, 0, torso, true); // jacket torso
-  part(new THREE.BoxGeometry(0.52, 0.14, 0.32), trim, 0, 0.52, 0, torso); // collar band (white piping)
-  part(new THREE.BoxGeometry(0.2, 0.34, 0.05), 0xf0f3f6, 0, 0.3, 0.16, torso); // chest panel
-  // glowing chest emblem (Border-style diamond) + white waist trim line
-  const emblem = new THREE.Mesh(new THREE.OctahedronGeometry(0.085), GLOW(0x53d9ff)); emblem.position.set(0, 0.38, 0.2); torso.add(emblem);
-  part(new THREE.BoxGeometry(0.52, 0.045, 0.31), trim, 0, 0.06, 0, torso);
-  // Trion glow lines running down the jacket front edges + torso sides
-  for (const sd of [-1, 1]) {
-    const fl = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.4, 0.02), GLOW(0x53d9ff)); fl.position.set(sd * 0.115, 0.28, 0.165); torso.add(fl);
-    const sl = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.44, 0.028), GLOW(0x53d9ff)); sl.position.set(sd * 0.26, 0.28, 0); torso.add(sl);
+  part(new THREE.BoxGeometry(0.52, 0.14, 0.32), trim, 0, 0.52, 0, torso); // stand collar (darker blue)
+  part(new THREE.BoxGeometry(0.13, 0.12, 0.05), 0xf2f3f0, 0, 0.47, 0.145, torso); // white T-shirt at the collar
+  part(new THREE.BoxGeometry(0.022, 0.5, 0.02), accent, 0, 0.26, 0.158, torso); // front zipper line
+  part(new THREE.BoxGeometry(0.52, 0.06, 0.31), trim, 0, 0.03, 0, torso); // jersey hem band
+  for (const sd of [-1, 1]) { // black stripe OVER the shoulder (into the sleeve stripe)
+    const st = part(new THREE.BoxGeometry(0.1, 0.05, 0.3), accent, sd * 0.3, 0.6, 0, torso);
+    st.rotation.z = sd * -0.18;
   }
-  part(new THREE.BoxGeometry(0.44, 0.07, 0.28), 0x11161f, 0, -0.06, 0, torso); // belt
-  const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.06, 0.02), GLOW(0xffd94d)); buckle.position.set(0, -0.06, 0.15); torso.add(buckle);
-  part(new THREE.BoxGeometry(0.3, 0.42, 0.14), 0x1a2230, 0, 0.28, -0.22, torso, true); // backpack / trigger holder case
-  const packLight = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.05, 0.02), GLOW(0x53d9ff)); packLight.position.set(0, 0.42, -0.3); torso.add(packLight);
-  for (const sd of [-1, 1]) { // shoulder pads with white trim edge
-    part(new THREE.BoxGeometry(0.24, 0.12, 0.26), 0x2e394d, sd * 0.36, 0.6, 0, torso, true);
-    part(new THREE.BoxGeometry(0.24, 0.04, 0.26), trim, sd * 0.36, 0.67, 0, torso);
-  }
-  // neck scarf (light gray, anime trim tone) + belt pouches + back glow strip
-  const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.055, 8, 16), M(0xdfe6ee)); scarf.position.set(0, 0.66, 0); scarf.rotation.x = Math.PI / 2 - 0.25; torso.add(scarf);
-  for (const sd of [-1, 1]) part(new THREE.BoxGeometry(0.11, 0.14, 0.07), 0x39465c, sd * 0.3, -0.06, 0.14, torso, true); // belt pouches
-  const backStrip = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.34, 0.02), GLOW(0x53d9ff)); backStrip.position.set(0, 0.28, -0.3); torso.add(backStrip);
-  part(new THREE.BoxGeometry(0.54, 0.05, 0.33), 0xf0f3f6, 0, 0.44, 0, torso); // chest panel top trim
   const headG = new THREE.Group(); headG.position.y = 0.72; torso.add(headG);
   part(new THREE.SphereGeometry(0.185, 18, 14), skin, 0, 0.13, 0, headG, true); // face (smaller head = heroic proportions)
   // Spiky anime hair (round-8): a thin cap plus a CLUSTER of tapered cones —
@@ -69,38 +56,36 @@ export function buildAgentModel() {
     const s = new THREE.Mesh(new THREE.ConeGeometry(rad, len, 5), hairMat);
     s.position.set(x, y, z); s.rotation.set(rx, 0, rz); s.castShadow = true; headG.add(s); return s;
   };
-  // fringe: three spikes tipping down over the forehead
-  spike(-0.11, 0.24, 0.16, 2.55, 0.15, 0.26); spike(0, 0.26, 0.175, 2.7, 0, 0.29); spike(0.11, 0.24, 0.16, 2.55, -0.15, 0.26);
+  // fringe: swept UP and BACK off the forehead (Jin's comb-back)
+  spike(-0.11, 0.27, 0.13, -0.45, 0.18, 0.27); spike(0, 0.285, 0.14, -0.6, 0, 0.29); spike(0.11, 0.27, 0.13, -0.45, -0.18, 0.27);
   // top: swept up and back
   spike(-0.12, 0.36, -0.02, -0.55, 0.5, 0.27); spike(0.02, 0.39, -0.05, -0.7, -0.1, 0.3); spike(0.13, 0.35, -0.03, -0.5, -0.5, 0.26); spike(-0.03, 0.37, 0.07, -0.25, 0.2, 0.24);
   // back: two spikes pointing down the neck
   spike(-0.1, 0.16, -0.17, -2.6, 0.2, 0.26); spike(0.1, 0.16, -0.17, -2.6, -0.2, 0.26);
   for (const s of [-1, 1]) part(new THREE.BoxGeometry(0.07, 0.28, 0.13), hairC, s * 0.185, 0.02, 0.02, headG); // side locks
   part(new THREE.CylinderGeometry(0.018, 0.032, 0.17, 6), hairC, 0.05, 0.4, 0, headG).rotation.z = -0.4; // ahoge-like tuft
-  const hairBand = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.016, 6, 20, Math.PI), GLOW(0xe8b13a)); hairBand.position.set(0, 0.185, 0.01); hairBand.rotation.x = 0.5; headG.add(hairBand);
-  // forehead guard plate with glowing slit (side-effect visor vibe)
-  part(new THREE.BoxGeometry(0.32, 0.07, 0.06), 0x2e394d, 0, 0.28, 0.15, headG);
-  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.02, 0.02), GLOW(0x53d9ff)); visor.position.set(0, 0.28, 0.185); headG.add(visor);
-  // eyes
-  const eyeMat = new THREE.MeshBasicMaterial({ color: 0x1c2f4a });
-  for (const s of [-1, 1]) { const e = new THREE.Mesh(new THREE.PlaneGeometry(0.042, 0.07), eyeMat); e.position.set(s * 0.07, 0.12, 0.186); headG.add(e); }
+  // turquoise bridgeless sunglasses pushed UP on the forehead (Jin's mark)
+  const lensMat = new THREE.MeshLambertMaterial({ color: 0x2f8f86 });
+  for (const s of [-1, 1]) { const l = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.07, 0.018), lensMat); l.position.set(s * 0.062, 0.325, 0.125); l.rotation.x = -0.25; headG.add(l); }
+  // eyes: BLUE irises (Jin), relaxed under the hairline
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0x2b5ca8 });
+  for (const s of [-1, 1]) { const e = new THREE.Mesh(new THREE.PlaneGeometry(0.042, 0.062), eyeMat); e.position.set(s * 0.07, 0.115, 0.186); headG.add(e); }
   // arms (pivot at shoulder) with uniform sleeves + hands
   function arm(side) {
     const sh = new THREE.Group(); sh.position.set(side * 0.33, 0.52, 0); torso.add(sh);
     part(new THREE.BoxGeometry(0.15, 0.52, 0.17), suit, 0, -0.24, 0, sh, true);
     part(new THREE.SphereGeometry(0.075, 10, 8), skin, 0, -0.56, 0, sh);
-    part(new THREE.BoxGeometry(0.16, 0.1, 0.18), trim, 0, -0.05, 0, sh); // white sleeve cuff
-    part(new THREE.BoxGeometry(0.19, 0.2, 0.21), 0x39465c, 0, -0.42, 0, sh, true); // forearm guard
-    const wristGlow = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.045, 0.19), GLOW(0x53d9ff)); wristGlow.position.set(0, -0.33, 0); sh.add(wristGlow); // trion wrist band
+    part(new THREE.BoxGeometry(0.16, 0.08, 0.18), trim, 0, -0.47, 0, sh); // jersey cuff (darker blue)
+    part(new THREE.BoxGeometry(0.018, 0.46, 0.1), accent, side * 0.082, -0.24, 0, sh); // THE black sleeve stripe
+    const emb = new THREE.Mesh(new THREE.CircleGeometry(0.052, 16), new THREE.MeshBasicMaterial({ color: 0x63c7dc }));
+    emb.position.set(side * 0.086, -0.1, 0); emb.rotation.y = side * Math.PI / 2; sh.add(emb); // Tamakoma emblem
     return sh;
   }
   function leg(side) { // longer legs (round-8 heroic proportions): thigh + shin reach ~0.99 below the hip pivot
     const hip = new THREE.Group(); hip.position.set(side * 0.13, -0.06, 0); hips.add(hip);
-    part(new THREE.BoxGeometry(0.17, 0.56, 0.19), suit, 0, -0.28, 0, hip, true);
-    part(new THREE.BoxGeometry(0.18, 0.46, 0.2), 0x171d29, 0, -0.77, 0, hip); // shin / boot shaft
-    part(new THREE.BoxGeometry(0.21, 0.07, 0.23), trim, 0, -0.56, 0, hip); // white knee trim band
-    const shinGlow = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.04, 0.21), GLOW(0x53d9ff)); shinGlow.position.set(0, -0.68, 0); hip.add(shinGlow);
-    part(new THREE.BoxGeometry(0.19, 0.1, 0.3), 0xe8ecf0, 0, -0.94, 0.04, hip); // shoe (white boot w/ trim above)
+    part(new THREE.BoxGeometry(0.17, 0.56, 0.19), 0x4b3524, 0, -0.28, 0, hip, true); // dark brown pants
+    part(new THREE.BoxGeometry(0.18, 0.46, 0.2), 0x17181c, 0, -0.77, 0, hip); // black boot shaft
+    part(new THREE.BoxGeometry(0.19, 0.1, 0.3), 0x17181c, 0, -0.94, 0.04, hip); // black boot
     return hip;
   }
   const refs = { group: g, hips, torso, head: headG, armL: arm(-1), armR: arm(1), legL: leg(-1), legR: leg(1) };
@@ -190,6 +175,9 @@ export class Player {
     this.group.add(m.group);
     this.usingGLB = false;
     scene.add(this.group);
+    // Round-15 blob shadow: a soft disc that grounds the body (the real
+    // shadow map alone left the agent reading as floating).
+    this.blob = makeBlobShadow(0.85, 0.36); scene.add(this.blob);
     // Bagworm cloak mesh (toggled visual)
     this.cloak = new THREE.Mesh(new THREE.ConeGeometry(0.55, 1.7, 10, 1, true), new THREE.MeshLambertMaterial({ color: 0xd8dde2, transparent: true, opacity: 0.92, side: THREE.DoubleSide }));
     this.cloak.position.y = 1.05; this.cloak.visible = false; this.group.add(this.cloak);
@@ -268,7 +256,10 @@ export class Player {
   takeDamage(dmg, fromPos, game) {
     if (this.iframes > 0 || game.state !== 'playing') return false;
     if (game.graceT > 0) return false; // 3s grace period after sortie: no enemy damage
-    if (this.shielding && this.trion > 0) { dmg *= 0.22; this.trion = Math.max(0, this.trion - dmg * 0.35); this.effects.burst(this.pos.clone().setY(this.pos.y + 1.2), 0xa9ffd0, 5, 2.5, 0.3, 0); audio.shieldUp(); }
+    // Shield FIXED mode (round-15, canon): braced while standing still
+    // (state computed in triggers.update) — damage and Trion drain are
+    // roughly halved again vs. the mobile shield.
+    if (this.shielding && this.trion > 0) { const fixed = !!(game && game.triggers && game.triggers.shieldFixed); dmg *= fixed ? 0.11 : 0.22; this.trion = Math.max(0, this.trion - dmg * (fixed ? 0.18 : 0.35)); this.effects.burst(this.pos.clone().setY(this.pos.y + 1.2), 0xa9ffd0, 5, 2.5, 0.3, 0); audio.shieldUp(); }
     this.hp -= dmg; this.iframes = 0.45; this.combo = 0;
     this.effects.damageNumber(this.pos.clone().setY(this.pos.y + 2.1), dmg, game.camera, 'hurt');
     // Round-14 canon: a wounded Trion body leaks Trion — green-white
@@ -485,6 +476,16 @@ export class Player {
       if (m.armL2) { m.armL2.rotation.x = -0.5; m.armR2.rotation.x = -0.5; m.legL2.rotation.x = 0.95; m.legR2.rotation.x = 0.95; }
     } else {
       m.armL.rotation.z *= 0.8; // ease out the climb pose's side tilt
+    }
+    // Blob shadow tracks the surface under the player; it shrinks and
+    // fades with height (jumps, Grasshopper pads, roof runs).
+    if (this.blob) {
+      const gy = groundHeightAt(this.pos.x, this.pos.z, this.pos.y + 0.6);
+      const h = Math.max(0, this.pos.y - gy);
+      this.blob.position.set(this.pos.x, gy + 0.04, this.pos.z);
+      const f = THREE.MathUtils.clamp(1.15 - h * 0.07, 0.3, 1);
+      this.blob.material.opacity = 0.36 * f;
+      this.blob.scale.setScalar(0.85 * (1 + (1 - f) * 0.5));
     }
     // iframe flicker
     this.group.visible = !(this.iframes > 0.28 && ((t * 24) | 0) % 2 === 0);

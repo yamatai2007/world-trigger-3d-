@@ -10,6 +10,31 @@ const MAX_RINGS = 42, MAX_STREAKS = 60, MAX_GHOSTS = 10, MAX_DMG_NODES = 24, MAX
 const BEAM_GEO = new THREE.CylinderGeometry(0.55, 0.9, 7.5, 12, 1, true);
 const FLASH_GEO = new THREE.SphereGeometry(1, 12, 9);
 
+// Round-15 blob shadows: characters read as "floating" under a high
+// sun with one shadow-casting light; a soft dark disc under each body
+// grounds them. One shared canvas texture + geometry; per-mesh material
+// (opacity differs: flyers fade). Defensive: if canvas is unavailable
+// (headless sim stubs), falls back to a flat dark circle.
+let _blobTex = null; const _blobPlane = new THREE.PlaneGeometry(2, 2); const _blobCircle = new THREE.CircleGeometry(1, 24);
+export function makeBlobShadow(radius, opacity = 0.34) {
+  let m;
+  try {
+    if (!_blobTex) {
+      const cv = document.createElement('canvas'); cv.width = cv.height = 128;
+      const ctx = cv.getContext('2d');
+      const g = ctx.createRadialGradient(64, 64, 6, 64, 64, 62);
+      g.addColorStop(0, 'rgba(8,10,14,0.9)'); g.addColorStop(0.7, 'rgba(8,10,14,0.42)'); g.addColorStop(1, 'rgba(8,10,14,0)');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, 128, 128);
+      _blobTex = new THREE.CanvasTexture(cv);
+    }
+    m = new THREE.Mesh(_blobPlane, new THREE.MeshBasicMaterial({ map: _blobTex, transparent: true, opacity, depthWrite: false }));
+  } catch {
+    m = new THREE.Mesh(_blobCircle, new THREE.MeshBasicMaterial({ color: 0x0a0c10, transparent: true, opacity: opacity * 0.7, depthWrite: false }));
+  }
+  m.rotation.x = -Math.PI / 2; m.scale.setScalar(radius); m.renderOrder = 1;
+  return m;
+}
+
 export class Effects {
   constructor(scene) {
     this.scene = scene;
@@ -45,6 +70,20 @@ export class Effects {
     }
   }
   trail(pos, color = 0x66d9ff) { this.burst(pos, color, 1, 0.4, 0.28, 0); }
+  // Charge convergence (round-15): Trion motes spawn in a shell around
+  // the forming cube and rush INWARD — the "gathering" read while a
+  // shooter holds a charge. Velocity aims at the target with the speed
+  // that arrives in ~0.25s; the particle dies about as it lands.
+  converge(target, color = 0xc8ff4d, count = 2) {
+    count = Math.max(1, Math.round(count * this.particleScale));
+    for (let i = 0; i < count; i++) {
+      if (this.active.length >= MAX_PARTICLES) break;
+      const th = Math.random() * Math.PI * 2, ph = Math.acos(2 * Math.random() - 1), r = 0.7 + Math.random() * 0.7;
+      const p = new THREE.Vector3(target.x + r * Math.sin(ph) * Math.cos(th), target.y + r * Math.cos(ph) * 0.7, target.z + r * Math.sin(ph) * Math.sin(th));
+      const v = target.clone().sub(p).multiplyScalar(3.6 + Math.random() * 1.2);
+      this.active.push({ p, v, life: 0.3, maxLife: 0.3, color: new THREE.Color(color), size: 0.5 + Math.random() * 0.5, gravity: 0 });
+    }
+  }
   // Big, fast glowing cube shards for hit impacts (round-5 hit feel):
   // larger instances than burst() so a hit reads as solid Trion chunks.
   shards(pos, color = 0xffffff, count = 5, speed = 5.5) {
@@ -108,9 +147,14 @@ export class Effects {
     const glow = new THREE.Mesh(new THREE.TorusGeometry(range * 0.66, 0.4 * thin, 6, 24, Math.PI * 0.95), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.45 }));
     glow.position.copy(pos); glow.lookAt(pos.clone().add(dir)); glow.rotateX(Math.PI / 2.4);
     this.scene.add(glow); this.pushRing({ m: glow, r: 1, maxR: 1.4, life: 0.22 * linger, fadeOnly: true });
-    const core = new THREE.Mesh(new THREE.TorusGeometry(range * 0.6, 0.05 * thin, 6, 24, Math.PI * 0.95), new THREE.MeshBasicMaterial({ color: opts.core || 0xffffff, transparent: true, opacity: 1 }));
+    const core = new THREE.Mesh(new THREE.TorusGeometry(range * 0.6, 0.075 * thin, 6, 24, Math.PI * 0.95), new THREE.MeshBasicMaterial({ color: opts.core || 0xffffff, transparent: true, opacity: 1 }));
     core.position.copy(pos); core.lookAt(pos.clone().add(dir)); core.rotateX(Math.PI / 2.4);
     this.scene.add(core); this.pushRing({ m: core, r: 1, maxR: 1.3, life: 0.13 * linger, fadeOnly: true });
+    // Round-15: a wide, faint ribbon that outlives the arc — the trail
+    // the eye keeps after the cut (still capped by MAX_RINGS).
+    const ribbon = new THREE.Mesh(new THREE.TorusGeometry(range * 0.64, 0.55 * thin, 6, 24, Math.PI * 0.95), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.22 }));
+    ribbon.position.copy(pos); ribbon.lookAt(pos.clone().add(dir)); ribbon.rotateX(Math.PI / 2.4);
+    this.scene.add(ribbon); this.pushRing({ m: ribbon, r: 1, maxR: 1.32, life: 0.34 * linger, fadeOnly: true, oMul: 0.3 });
     const impact = pos.clone().add(dir.clone().multiplyScalar(range * 0.6));
     this.burst(impact, color, 10, 3, 0.35, 0);
     this.shards(impact, color, 5, 6); // bright cube shards kicked off the cut
@@ -188,7 +232,7 @@ export class Effects {
     for (let i = this.rings.length - 1; i >= 0; i--) {
       const r = this.rings[i]; r.life -= dt;
       if (!r.fadeOnly) { r.r += dt * 14; r.m.scale.setScalar(Math.min(r.maxR, r.r)); }
-      r.m.material.opacity = Math.max(0, r.life * 2.2);
+      r.m.material.opacity = Math.max(0, r.life * 2.2) * (r.oMul || 1);
       if (r.life <= 0) { this.scene.remove(r.m); r.m.geometry.dispose(); r.m.material.dispose(); this.rings.splice(i, 1); }
     }
     // beams / core flashes: fade out; flashes also expand

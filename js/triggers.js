@@ -13,8 +13,35 @@
 // Meteor explosive), blade combos resolved here. All damage uses the
 // round-9 hurtbox tests.
 import * as THREE from 'three';
-import { audio } from './audio.js?v=14';
-import { MAIN_TRIGGERS, defaultLoadout, mainDef } from './save.js?v=14';
+import { audio } from './audio.js?v=15';
+import { MAIN_TRIGGERS, defaultLoadout, mainDef } from './save.js?v=15';
+import { getColliders } from './world.js?v=15';
+
+// Round-15 (user demand): shooter cubes must NOT pass through
+// buildings. Segment-vs-AABB slab test against the world colliders —
+// returns the earliest t in [0,1] the segment a->b enters any collider
+// (padded by `pad`), or -1. Exported so main.js can give hostile
+// projectiles the same treatment.
+export function firstWallHit(a, b, pad = 0.15) {
+  let best = -1;
+  for (const c of getColliders()) {
+    let t0 = 0, t1 = 1, hit = true;
+    const axes = [
+      [a.x, b.x - a.x, c.minX - pad, c.maxX + pad],
+      [a.y, b.y - a.y, -pad, c.height + pad],
+      [a.z, b.z - a.z, c.minZ - pad, c.maxZ + pad],
+    ];
+    for (const [o, d, mn, mx] of axes) {
+      if (Math.abs(d) < 1e-9) { if (o < mn || o > mx) { hit = false; break; } continue; }
+      let ta = (mn - o) / d, tb = (mx - o) / d;
+      if (ta > tb) { const tt = ta; ta = tb; tb = tt; }
+      t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
+      if (t0 > t1) { hit = false; break; }
+    }
+    if (hit && (best < 0 || t0 < best)) best = t0;
+  }
+  return best;
+}
 
 // Back-compat export: the main-pool catalog (ui.js used to import this).
 export const TRIGGERS = MAIN_TRIGGERS;
@@ -30,6 +57,8 @@ export class TriggerSystem {
     this.chargeT = 0; this.charging = false; // shooter cube charge 0..1 (round-12)
     this.projectiles = []; this.melees = [];
     this.bagwormT = 0; this.bagwormCd = 0; // cloak active time / cooldown
+    this.shieldFixed = false; // round-15 canon: braced shield while standing still
+    this._chargeFull = false; // full-charge pulse fired for this charge
     this.buildWeaponMeshes();
     // Shield visual (playtest defect: tapping shield showed nothing).
     // Rebuilt as an unmissable group: a hexagonal barrier wall in front of
@@ -88,9 +117,12 @@ export class TriggerSystem {
       // Kogetsu (round-8): glowing yellow ENERGY blade — bright core spine
       // inside a golden blade, tip segment angled for a slight curve feel.
       kogetsu: mk(g => {
-        const b = new THREE.Mesh(new THREE.BoxGeometry(0.055, 1.15, 0.19), basic(0xffd94d, .95)); b.position.y = -0.62; g.add(b);
-        const tip = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.55, 0.15), basic(0xffd94d, .95)); tip.position.set(0, -1.38, 0.05); tip.rotation.x = 0.22; g.add(tip);
-        const core = new THREE.Mesh(new THREE.BoxGeometry(0.038, 1.62, 0.075), basic(0xfffdf4, 1)); core.position.set(0, -0.86, 0); core.rotation.x = 0.06; g.add(core);
+        // Round-15: with Jin as the player base, Kogetsu wears FUJIN's
+        // colors (docs/jin-reference.md) — a near-black blade body with
+        // one pale, bright edge strip. (Def color stays gold for UI.)
+        const b = new THREE.Mesh(new THREE.BoxGeometry(0.055, 1.15, 0.19), basic(0x11141c, .97)); b.position.y = -0.62; g.add(b);
+        const tip = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.55, 0.15), basic(0x11141c, .97)); tip.position.set(0, -1.38, 0.05); tip.rotation.x = 0.22; g.add(tip);
+        const core = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.66, 0.1), basic(0xdff2ff, 1)); core.position.set(0, -0.86, 0); core.rotation.x = 0.06; g.add(core);
         const h = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.3, 0.09), new THREE.MeshLambertMaterial({ color: 0x222a38 })); g.add(h);
       }),
       // Scorpion: thinner, quicker blade
@@ -132,7 +164,7 @@ export class TriggerSystem {
   }
   cancelCharge() {
     if (!this.charging) return;
-    this.charging = false; this.chargeT = 0;
+    this.charging = false; this.chargeT = 0; this._chargeFull = false;
     const w = this.weapons && this.weapons[this.def.id];
     if (w && this.def.kind === 'shot') w.scale.setScalar(1);
   }
@@ -265,7 +297,7 @@ export class TriggerSystem {
       if (this.atkCd > 0 || this.charging) return;
       if (p.trion < def.cost) { audio.hurt(); return; }
       if (this.bagwormT > 0) this.endBagworm(); // activating a trigger reveals the user (canon radar logic)
-      this.charging = true; this.chargeT = 0;
+      this.charging = true; this.chargeT = 0; this._chargeFull = false;
       return;
     }
     // Blades: the tap combo, unchanged (one trigger, one function —
@@ -305,8 +337,9 @@ export class TriggerSystem {
         this.effects.speedLines(p.pos.clone().setY(p.pos.y + 0.6), fwd, 0xd8ffe9, 5);
         bandLow = 0; bandHigh = 1.3; // the leg sweep only connects low
       } else if (def.id === 'kogetsu') {
-        this.effects.slashArc(origin, dir, def.color, range, { linger: 1.7, core: 0xfffbe8 });
-        if (stage === 2) this.spawnSlashWave(origin, dir, base * 0.8 * (senku ? 1.15 : 1), 0xffe97a, senku ? 1.25 : 1, senku ? { speed: 23, life: 0.55 } : {});
+        // Fūjin colors (round-15): pale blue-white arcs, white core.
+        this.effects.slashArc(origin, dir, 0x9fd0ff, range, { linger: 1.7, core: 0xffffff });
+        if (stage === 2) this.spawnSlashWave(origin, dir, base * 0.8 * (senku ? 1.15 : 1), 0x9fd0ff, senku ? 1.25 : 1, senku ? { speed: 23, life: 0.55 } : {});
       } else if (def.id === 'scorpion') {
         this.effects.slashArc(origin, dir, def.color, range, { thin: 0.5, linger: 0.6 });
       } else this.effects.slashArc(origin, dir, def.color, range);
@@ -315,7 +348,6 @@ export class TriggerSystem {
       // facing arc (half-angle PI/3) + hurtbox cylinder — was a 178° arc
       // with a generic radius and no vertical check （ガバガバ）.
       this.melees.push({ pos: p.pos.clone(), dir, range, dmg: base * mult, arc: Math.PI / 3, life: 0.12, color: def.color, kb: stage === 2 ? 9 : 4, bandLow, bandHigh });
-      if (stage === 2) this.effects.addHitstop(0.045);
     }
   }
   // Shooter release (round-12): the attack input was let go — the
@@ -326,7 +358,7 @@ export class TriggerSystem {
   // the Trion pool CAN pay for (down to a plain tap shot).
   attackRelease(enemies) {
     if (!this.charging) return;
-    this.charging = false;
+    this.charging = false; this._chargeFull = false;
     const w = this.weapons[this.def.id]; if (w) w.scale.setScalar(1);
     let c = this.chargeT; this.chargeT = 0;
     const p = this.player, def = this.def;
@@ -365,11 +397,15 @@ export class TriggerSystem {
       // tracking Asteroid variant). Lower per-cube damage, higher cost.
       // No assist target in range -> acquire the nearest enemy within 60m.
       const target = assist ? assist.e : (this.nearest(enemies, 60)?.e || null);
+      // Canon guidance (round-15, docs/trigger-canon.md): with lock-on
+      // the cubes are GAZE-guided (fast, accurate turns); without it
+      // they fall back to Trion-reaction tracking (looser turns).
+      const gazeGuided = !!(this.game.lockTarget && this.game.lockTarget.alive);
       for (let i = 0; i < 6; i++) {
         const d = dir.clone(); d.y += 0.55;
         const a = (i - 2.5) * 0.07, ca = Math.cos(a), sa = Math.sin(a);
         const nd = new THREE.Vector3(d.x * ca - d.z * sa, d.y, d.x * sa + d.z * ca).normalize();
-        this.spawnCube(origin, nd, 16 * speedMult, 5 * dmgMult, { life: 2.8, homing: target, turnRate: 5.5, color: 0xd8c8ff, meshScale: sizeMult });
+        this.spawnCube(origin, nd, 16 * speedMult, 5 * dmgMult, { life: 2.8, homing: target, turnRate: gazeGuided ? 8.5 : 5.0, color: 0xd8c8ff, meshScale: sizeMult });
       }
       audio.shoot('hound');
     } else if (def.id === 'viper') {
@@ -435,7 +471,12 @@ export class TriggerSystem {
       const pulse = 1 + Math.sin(performance.now() / 90) * 0.045; // breathing pulse so it reads as "active"
       this.shieldWall.scale.setScalar(pulse);
       this.shieldWall.userData.wire.scale.setScalar(pulse);
-      this.shieldWall.material.opacity = 0.38 + Math.sin(performance.now() / 90) * 0.1;
+      // Fixed shield (round-15): the hex wall burns visibly brighter —
+      // the at-a-glance difference between braced and mobile shield.
+      const fx = this.shieldFixed ? 1 : 0;
+      this.shieldWall.material.opacity = 0.38 + Math.sin(performance.now() / 90) * 0.1 + fx * 0.22;
+      this.shieldWall.userData.wire.material.opacity = fx ? 1 : 0.9;
+      this.shieldDomeMat.opacity = fx ? 0.34 : 0.22;
     }
   }
   // Round-13 leak fix: projectile meshes/geometries/materials are
@@ -472,7 +513,12 @@ export class TriggerSystem {
       const w = this.weapons[this.def.id];
       if (w) {
         w.scale.setScalar(1 + 0.7 * this.chargeT);
-        if (Math.random() < 0.45) { const wp = new THREE.Vector3(); w.getWorldPosition(wp); this.effects.trail(wp, 0xffe97a); }
+        const wp = new THREE.Vector3(); w.getWorldPosition(wp);
+        if (Math.random() < 0.45) this.effects.trail(wp, 0xffe97a);
+        // Round-15: Trion motes CONVERGE into the forming cube, and the
+        // moment the charge tops out the cube pulses once (core flash).
+        this.effects.converge(wp, this.def.color, 2);
+        if (this.chargeT >= 1 && !this._chargeFull) { this._chargeFull = true; this.effects.coreFlash(wp, 0xc8ff4d); }
       }
     }
     // Bagworm timers + the game-level flag enemies read to lose track.
@@ -480,9 +526,13 @@ export class TriggerSystem {
     if (this.bagwormT > 0) { this.bagwormT -= dt; if (this.bagwormT <= 0) this.endBagworm(); }
     this.game.bagwormActive = this.bagwormT > 0;
     // Shield drains Trion while held (5/s) — visible cost + feedback, and it
-    // drops automatically when Trion runs out.
+    // drops automatically when Trion runs out. FIXED mode (round-15,
+    // canon): standing (nearly) still braces the shield to the ground —
+    // half the hold drain here, and player.takeDamage applies the
+    // durability bonus (damage x0.11, damage drain x0.18).
+    this.shieldFixed = this.player.shielding && Math.hypot(this.player.vel.x, this.player.vel.z) < 0.5;
     if (this.player.shielding) {
-      this.player.trion = Math.max(0, this.player.trion - dt * 5);
+      this.player.trion = Math.max(0, this.player.trion - dt * (this.shieldFixed ? 2.5 : 5));
       if (this.player.trion <= 0) this.player.shielding = false;
       this.setShield(this.player.shielding);
     }
@@ -507,7 +557,20 @@ export class TriggerSystem {
       // (velocity renormalized so the bend curves the path, not the speed).
       if (pr.curveT > 0 && pr.sideVec) { pr.vel.addScaledVector(pr.sideVec, pr.curveStrength * dt); pr.curveT -= dt; pr.vel.setLength(pr.speed); }
       pr.vel.y -= pr.gravity * dt;
+      const prevPos = pr.mesh.position.clone();
       pr.mesh.position.addScaledVector(pr.vel, dt);
+      // Round-15 wall sweep (user demand): clamp this step at the first
+      // building the segment crosses — cubes NEVER pass through walls.
+      // Slash waves (pure energy arcs) are exempt. The enemy test below
+      // then only sees the path up to the wall face; if nothing there
+      // consumed the cube, the wall outcome applies after the loop.
+      // Viper keeps its canon trick: it may bend AROUND a building
+      // (the curve steers before contact) — it just can't go through.
+      let wallHit = false;
+      if (!pr.wave) {
+        const wt = firstWallHit(prevPos, pr.mesh.position, 0.15);
+        if (wt >= 0) { pr.mesh.position.lerpVectors(prevPos, pr.mesh.position, wt); wallHit = true; }
+      }
       if (pr.glowMesh) { pr.glowMesh.position.copy(pr.mesh.position); pr.mesh.material.opacity = Math.max(0, pr.life / 0.4) * 0.95; pr.glowMesh.material.opacity = Math.max(0, pr.life / 0.4) * 0.4; }
       else { pr.mesh.rotation.x += dt * 5; pr.mesh.rotation.y += dt * 7; }
       this.effects.trail(pr.mesh.position, pr.color || 0x3fb9ff); // cube trail in the shot's own color (Asteroid splits read as glowing cube streams)
@@ -515,6 +578,7 @@ export class TriggerSystem {
       // distance <= hurtR + projR(0.3) AND y inside [base, base+height]
       // (padded by projR). Replaces the old sphere-vs-aimHeight test with
       // its generic radius — the core of the ガバガバ complaint.
+      let consumed = false;
       for (const e of enemies) {
         if (!e.alive) continue;
         if (pr.wave && pr.hitSet.has(e.id)) continue;
@@ -524,16 +588,28 @@ export class TriggerSystem {
         const py = pr.mesh.position.y, eBase = e.pos.y + e.hurtBaseY - 0.3, eTop = eBase + e.hurtH + 0.6;
         if (py < eBase || py > eTop) continue;
         // Meteor: contact = detonation (the AoE pass does the damage).
-        if (pr.aoe) { this.explodeAoE(pr.mesh.position.clone(), pr.aoe, pr.dmg, enemies); this.disposeProjectile(pr); this.projectiles.splice(i, 1); break; }
+        if (pr.aoe) { this.explodeAoE(pr.mesh.position.clone(), pr.aoe, pr.dmg, enemies); this.disposeProjectile(pr); this.projectiles.splice(i, 1); consumed = true; break; }
         // Asteroid carrier (dmg 0, split pending): on CONTACT it bursts
         // into its fan right there — previously the generic hit test
         // consumed it for 0 damage, so a point-blank enemy (inside the
         // split distance) made every volley silently vanish.
-        if (pr.split) { this.splitCarrier(pr); this.disposeProjectile(pr); this.projectiles.splice(i, 1); break; }
+        if (pr.split) { this.splitCarrier(pr); this.disposeProjectile(pr); this.projectiles.splice(i, 1); consumed = true; break; }
         e.takeDamage(pr.dmg, pr.vel.clone().normalize(), this.game, pr.wave ? 8 : 4);
-        this.effects.burst(pr.mesh.position, 0xcdf3ff, 5, 2.5, 0.3, 0); // small cube burst on impact
+        // Round-15: impact bursts scale with damage — a charged cube or
+        // a Hound hit must FEEL heavier than a tap Asteroid pellet.
+        const nBurst = Math.round(THREE.MathUtils.clamp(3 + pr.dmg * 0.4, 5, 16));
+        this.effects.burst(pr.mesh.position, 0xcdf3ff, nBurst, 2.5 + Math.min(3, pr.dmg * 0.08), 0.3, 0);
+        if (pr.dmg >= 12) this.effects.shards(pr.mesh.position, 0xcdf3ff, 4, 5.5);
         if (pr.wave) { pr.hitSet.add(e.id); continue; } // waves pierce; cubes are consumed
-        this.disposeProjectile(pr); this.projectiles.splice(i, 1); break;
+        this.disposeProjectile(pr); this.projectiles.splice(i, 1); consumed = true; break;
+      }
+      // Wall outcome: the cube reached a building face unconsumed.
+      if (!consumed && wallHit) {
+        const wp = pr.mesh.position.clone();
+        if (pr.aoe) this.explodeAoE(wp, pr.aoe, pr.dmg, enemies); // Meteor detonates ON the wall
+        else if (pr.split) this.splitCarrier(pr); // the carrier bursts at the wall face
+        else this.effects.burst(wp, pr.color, 6, 3, 0.3, 0);
+        this.disposeProjectile(pr); this.projectiles.splice(i, 1);
       }
     }
     // Raygust Thruster (round-9): dashing with Raygust equipped vents a
@@ -563,6 +639,7 @@ export class TriggerSystem {
           if (Math.acos(THREE.MathUtils.clamp(dot, -1, 1)) > m.arc) continue; // behind / outside the swing
         }
         m['hit_' + e.id] = 1; e.takeDamage(m.dmg, m.dir, this.game, m.kb);
+        this.effects.addHitstop(0.05); // round-15: hitstop lands on CONTACT, never on a whiff
       }
       if (m.life <= 0) this.melees.splice(i, 1);
     }

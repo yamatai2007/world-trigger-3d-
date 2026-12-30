@@ -1,15 +1,15 @@
 // main.js — game glue: renderer/camera, input (PC + touch, any orientation),
 // mission phases, hostile projectiles, bail out, hitstop/slow-mo timescale.
 import * as THREE from 'three';
-import { buildWorld, BOSS_POS, groundHeightAt, collidesAt, camBlockedAt } from './world.js?v=14';
-import { Player } from './player.js?v=14';
-import { TriggerSystem } from './triggers.js?v=14';
-import { spawnWave, spawnBoss, setHitboxDebug, PLAYER_HURT_R, PLAYER_HURT_H } from './enemies.js?v=14';
-import { Effects } from './effects.js?v=14';
-import { UI } from './ui.js?v=14';
-import { audio } from './audio.js?v=14';
-import { loadSave, persistSave, applyMissionResult, stageDef, isStageUnlocked, rankFor, nextRank, isUnlocked, applyPreset, sanitizeLoadout, MAIN_TRIGGERS, SUB_TRIGGERS } from './save.js?v=14';
-import { loadModels, getModelStatus } from './models.js?v=14';
+import { buildWorld, BOSS_POS, groundHeightAt, collidesAt, camBlockedAt } from './world.js?v=15';
+import { Player } from './player.js?v=15';
+import { TriggerSystem, firstWallHit } from './triggers.js?v=15';
+import { spawnWave, spawnBoss, setHitboxDebug, PLAYER_HURT_R, PLAYER_HURT_H } from './enemies.js?v=15';
+import { Effects } from './effects.js?v=15';
+import { UI } from './ui.js?v=15';
+import { audio } from './audio.js?v=15';
+import { loadSave, persistSave, applyMissionResult, stageDef, isStageUnlocked, rankFor, nextRank, isUnlocked, applyPreset, sanitizeLoadout, MAIN_TRIGGERS, SUB_TRIGGERS } from './save.js?v=15';
+import { loadModels, getModelStatus } from './models.js?v=15';
 
 const canvas = document.getElementById('game-canvas');
 // Round-13 quality setting: 自動 / 高 / 低， persisted in localStorage
@@ -695,7 +695,14 @@ function animate() {
     if (game.lockTarget && (!game.lockTarget.alive || game.lockTarget.pos.distanceTo(game.player.pos) > 35)) game.lockTarget = null; // lock drops on death / out of range
     // hostile projectiles
     for (let i = game.hostile.length - 1; i >= 0; i--) {
-      const h = game.hostile[i]; h.life -= dt; h.mesh.position.addScaledVector(h.vel, dt);
+      const h = game.hostile[i]; h.life -= dt;
+      const hPrev = h.mesh.position.clone();
+      h.mesh.position.addScaledVector(h.vel, dt);
+      // Round-15: hostile cubes are blocked by buildings too — the same
+      // segment sweep as the player's shots (triggers.firstWallHit);
+      // they burst on the wall face instead of flying through.
+      const wt = firstWallHit(hPrev, h.mesh.position, 0.15);
+      if (wt >= 0) { h.mesh.position.lerpVectors(hPrev, h.mesh.position, wt); effects.burst(h.mesh.position, 0xffcf3f, 6, 3, 0.3, 0); h.life = 0; }
       effects.trail(h.mesh.position, 0xffcf3f);
       // Hostile hit test (round-9): distance to the player's TORSO SEGMENT
       // (vertical line x/z = player pos, y in [0.3, PLAYER_HURT_H]) must be
