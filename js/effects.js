@@ -36,10 +36,16 @@ export class Effects {
     this.scene.add(m); this.rings.push({ m, r: 0.3, maxR, life: 0.4 });
   }
   slashArc(pos, dir, color = 0xbffbff, range = 3.2) {
-    const geo = new THREE.TorusGeometry(range * 0.62, 0.09, 6, 24, Math.PI * 0.95);
+    const geo = new THREE.TorusGeometry(range * 0.62, 0.15, 6, 24, Math.PI * 0.95);
     const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95 }));
     m.position.copy(pos); m.lookAt(pos.clone().add(dir)); m.rotateX(Math.PI / 2.4);
-    this.scene.add(m); this.rings.push({ m, r: 1, maxR: 1.35, life: 0.16, fadeOnly: true });
+    this.scene.add(m); this.rings.push({ m, r: 1, maxR: 1.35, life: 0.18, fadeOnly: true });
+    const glow = new THREE.Mesh(new THREE.TorusGeometry(range * 0.66, 0.34, 6, 24, Math.PI * 0.95), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.3 }));
+    glow.position.copy(pos); glow.lookAt(pos.clone().add(dir)); glow.rotateX(Math.PI / 2.4);
+    this.scene.add(glow); this.rings.push({ m: glow, r: 1, maxR: 1.4, life: 0.22, fadeOnly: true });
+    const core = new THREE.Mesh(new THREE.TorusGeometry(range * 0.6, 0.05, 6, 24, Math.PI * 0.95), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 1 }));
+    core.position.copy(pos); core.lookAt(pos.clone().add(dir)); core.rotateX(Math.PI / 2.4);
+    this.scene.add(core); this.rings.push({ m: core, r: 1, maxR: 1.3, life: 0.13, fadeOnly: true });
     this.burst(pos.clone().add(dir.clone().multiplyScalar(range * 0.6)), color, 8, 3, 0.35, 0);
   }
   damageNumber(worldPos, amount, camera, kind = '') {
