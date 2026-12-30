@@ -14,6 +14,13 @@ export function collidesAt(x, z, y) {
   for (const c of colliders) if (x > c.minX && x < c.maxX && z > c.minZ && z < c.maxZ && y < c.height - 1.2) return true;
   return false;
 }
+// Camera safety: a point is blocked if it sits inside a building footprint
+// (with a small margin) below roof level + clearance. Used to pull the
+// camera toward the player instead of rendering the inside of a building.
+export function camBlockedAt(x, z, y) {
+  for (const c of colliders) if (x > c.minX - 0.3 && x < c.maxX + 0.3 && z > c.minZ - 0.3 && z < c.maxZ + 0.3 && y < c.height + 0.6) return true;
+  return false;
+}
 
 const _grad = (() => { const t = new THREE.DataTexture(new Uint8Array([100, 165, 225, 255]), 4, 1, THREE.RedFormat); t.minFilter = t.magFilter = THREE.NearestFilter; t.needsUpdate = true; return t; })();
 function toon(color, opts = {}) { return new THREE.MeshToonMaterial({ color, gradientMap: _grad, ...opts }); }
@@ -82,6 +89,9 @@ export function buildWorld(scene, quality) {
   // Buildings: blocks between streets, varied heights/colors, rooftop props + window strips
   const palette = [0xb8bcc2, 0x9fb4c4, 0xc7b299, 0xa8b8a0, 0xc2c8d4, 0xb09a8c];
   const winMat = new THREE.MeshBasicMaterial({ color: 0xbfd9e8 });
+  const winLitMat = new THREE.MeshBasicMaterial({ color: 0xffe2a0 }); // warm lit windows (late-afternoon offices)
+  const winDarkMat = new THREE.MeshBasicMaterial({ color: 0x27384a });
+  const buildingFaces = []; // {x,z,d,h} south faces, for shop signs below
   let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   for (let gx = -3; gx <= 3; gx++) for (let gz = -3; gz <= 3; gz++) {
     if ((gx === 0 && gz === 0) || (gx === 3 && gz === -3) || gx === -3) continue; // plaza / boss zone / river side
@@ -92,11 +102,56 @@ export function buildWorld(scene, quality) {
     if (rnd() > 0.45) box(2.4, 1.4, 2.4, 0x889098, cx + (rnd() - .5) * w * .5, h + 1.2, cz, world); // rooftop unit
     const rows = Math.min(7, (h / 3.4) | 0);
     for (let r = 0; r < rows; r++) for (let cIdx = 0; cIdx < 3; cIdx++) {
-      const win = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.1), winMat);
+      const roll = rnd();
+      const win = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.1), roll > 0.72 ? winLitMat : roll > 0.4 ? winMat : winDarkMat);
       win.position.set(cx - w / 2 + (cIdx + 0.5) * (w / 3), 2.2 + r * 3.2, cz + d / 2 + 0.06); world.add(win);
     }
     colliders.push({ minX: cx - w / 2, maxX: cx + w / 2, minZ: cz - d / 2, maxZ: cz + d / 2, height: h });
+    buildingFaces.push({ x: cx, z: cz + d / 2, w, h });
     void b;
+  }
+  // Shop signs on a handful of south faces (canvas-texture billboards)
+  const signTexts = [['三門市', '#1c4d7a'], ['BORDER', '#0d2f4a'], ['カフェ', '#6b4226'], ['書店', '#33523a'], ['ラーメン', '#7a2e22'], ['コンビニ', '#1f6b4a'], ['病院', '#5a6270'], ['駅前通り', '#444c66']];
+  function signTexture(text, bg) {
+    const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64;
+    const c = cv.getContext('2d'); c.fillStyle = bg; c.fillRect(0, 0, 256, 64);
+    c.strokeStyle = 'rgba(255,255,255,.75)'; c.lineWidth = 4; c.strokeRect(4, 4, 248, 56);
+    c.fillStyle = '#fff'; c.font = '900 34px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(text, 128, 34);
+    const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
+  }
+  signTexts.forEach(([txt, bg], i) => {
+    const f = buildingFaces[(i * 5 + 2) % buildingFaces.length]; if (!f) return;
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(Math.min(7, f.w * 0.7), 1.6), new THREE.MeshBasicMaterial({ map: signTexture(txt, bg) }));
+    sign.position.set(f.x, Math.min(f.h * 0.62, 7.5), f.z + 0.1); world.add(sign);
+    const glowStrip = new THREE.Mesh(new THREE.BoxGeometry(Math.min(7, f.w * 0.7), 0.12, 0.06), new THREE.MeshBasicMaterial({ color: 0xffe9a8 }));
+    glowStrip.position.set(f.x, Math.min(f.h * 0.62, 7.5) + 0.95, f.z + 0.08); world.add(glowStrip);
+  });
+  // Crosswalks near the central plaza
+  const cwMat = new THREE.MeshBasicMaterial({ color: 0xe8e8e0 });
+  for (const [ox, oz, rot] of [[0, 12, 0], [0, -12, 0], [12, 0, 1], [-12, 0, 1], [28, 12, 0], [-28, -12, 0]]) {
+    for (let s = -2; s <= 2; s++) {
+      const stripe = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 3.2), cwMat);
+      stripe.rotation.x = -Math.PI / 2; if (rot) stripe.rotation.z = Math.PI / 2;
+      stripe.position.set(ox + (rot ? 0 : s * 1.5), 0.045, oz + (rot ? s * 1.5 : 0)); world.add(stripe);
+    }
+  }
+  // Plaza fountain (SE quadrant of the central block) + benches + vending machines
+  const fbase = new THREE.Mesh(new THREE.CylinderGeometry(3, 3.3, 0.6, 18), toon(0x9aa4ae)); fbase.position.set(12, 0.3, 12); fbase.castShadow = true; world.add(fbase);
+  const fwater = new THREE.Mesh(new THREE.CircleGeometry(2.7, 18), new THREE.MeshStandardMaterial({ color: 0x3f8fc2, roughness: 0.15, metalness: 0.5, transparent: true, opacity: 0.9 }));
+  fwater.rotation.x = -Math.PI / 2; fwater.position.set(12, 0.62, 12); world.add(fwater);
+  box(0.5, 1.6, 0.5, 0x9aa4ae, 12, 1.3, 12, world);
+  const fbowl = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 0.7, 0.35, 12), toon(0x9aa4ae)); fbowl.position.set(12, 2.2, 12); world.add(fbowl);
+  colliders.push({ minX: 8.8, maxX: 15.2, minZ: 8.8, maxZ: 15.2, height: 0.6 });
+  world.userData.fountain = fwater;
+  for (const [bx2, bz2, ry] of [[5, 12, Math.PI / 2], [19, 12, -Math.PI / 2], [12, 5, 0], [12, 19, Math.PI], [-12, -6, Math.PI / 2], [-6, -14, 0]]) {
+    const bench = new THREE.Group(); bench.position.set(bx2, 0, bz2); bench.rotation.y = ry; world.add(bench);
+    box(1.9, 0.1, 0.5, 0x7a5a3a, 0, 0.48, 0, bench, false); box(1.9, 0.5, 0.09, 0x7a5a3a, 0, 0.85, -0.24, bench, false);
+    box(0.09, 0.48, 0.45, 0x3c4148, -0.8, 0.24, 0, bench, false); box(0.09, 0.48, 0.45, 0x3c4148, 0.8, 0.24, 0, bench, false);
+  }
+  for (const [vx, vz, col] of [[4, 22.5, 0x53d9ff], [-4.5, -22, 0xff6a5c], [22, -4.5, 0xffd94d], [-22.5, 5, 0x53d9ff]]) {
+    box(1.05, 2, 0.75, 0x39424e, vx, 1, vz, world);
+    const front = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 1.5), new THREE.MeshBasicMaterial({ color: col }));
+    front.position.set(vx, 1.05, vz + 0.39); world.add(front);
   }
   // Border HQ (landmark, north): big base + tower + glowing emblem ring
   const hq = new THREE.Group(); hq.position.set(0, 0, -78); world.add(hq);
@@ -105,6 +160,17 @@ export function buildWorld(scene, quality) {
   emblem.position.set(0, 24, 6.4); hq.add(emblem); world.userData.emblem = emblem;
   colliders.push({ minX: -17, maxX: 17, minZ: -86, maxZ: -70, height: 12 });
   colliders.push({ minX: -6, maxX: 6, minZ: -84, maxZ: -72, height: 30 });
+  // HQ presence: perimeter wall + gate glow, antenna + blinking beacon, searchlight cones
+  box(15.5, 2.6, 0.5, 0x8a939c, -12.25, 1.3, -66, world); box(15.5, 2.6, 0.5, 0x8a939c, 12.25, 1.3, -66, world); // front wall with a gate gap at center
+  box(0.5, 2.6, 20, 0x8a939c, -20, 1.3, -76, world); box(0.5, 2.6, 20, 0x8a939c, 20, 1.3, -76, world);
+  colliders.push({ minX: -20, maxX: -4.5, minZ: -66.3, maxZ: -65.7, height: 2.6 });
+  colliders.push({ minX: 4.5, maxX: 20, minZ: -66.3, maxZ: -65.7, height: 2.6 });
+  for (const sd of [-1, 1]) { const gp = box(0.6, 4.6, 0.6, 0x5a646e, sd * 4.5, 2.3, -66, world); void gp; const gl = new THREE.Mesh(new THREE.SphereGeometry(0.4, 8, 8), new THREE.MeshBasicMaterial({ color: 0x53d9ff })); gl.position.set(sd * 4.5, 4.9, -66); world.add(gl); }
+  box(0.18, 9, 0.18, 0x5a646e, 3.5, 34, -78, world); // antenna on the tower
+  const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.42, 8, 8), new THREE.MeshBasicMaterial({ color: 0xff4444 }));
+  beacon.position.set(3.5, 39, -78); world.add(beacon); world.userData.beacon = beacon;
+  const coneMat = new THREE.MeshBasicMaterial({ color: 0xfff2b0, transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
+  for (const sd of [-1, 1]) { const cone = new THREE.Mesh(new THREE.ConeGeometry(4.5, 17, 12, 1, true), coneMat); cone.position.set(sd * 13, 8.5, -64); cone.rotation.z = sd * 0.5; world.add(cone); }
   // Forbidden zone (NE): cracked dark ground, red gate pillars, warning ring
   const fz = new THREE.Mesh(new THREE.CircleGeometry(24, 28), toon(0x3c363e));
   fz.rotation.x = -Math.PI / 2; fz.position.set(76, 0.05, -76); fz.receiveShadow = true; world.add(fz);
@@ -131,6 +197,8 @@ export function buildWorld(scene, quality) {
     water.material.opacity = 0.86 + Math.sin(t * 1.4) * 0.06;
     water.position.y = 0.06 + Math.sin(t * 0.9) * 0.03;
     emblem.rotation.z = t * 0.4;
+    if (world.userData.beacon) world.userData.beacon.visible = (t % 1.4) < 0.9; // aviation beacon blink
+    if (world.userData.fountain) world.userData.fountain.material.opacity = 0.82 + Math.sin(t * 2.2) * 0.08;
   };
   return world;
 }
