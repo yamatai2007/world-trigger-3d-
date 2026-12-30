@@ -1,4 +1,5 @@
-* { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+* { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; -webkit-touch-callout:none; user-select:none; -webkit-user-select:none; }
+button { touch-action:none; font-family:inherit; }
 html,body { width:100%; height:100%; overflow:hidden; background:#05080e; font-family:"Hiragino Kaku Gothic ProN","Noto Sans JP",system-ui,sans-serif; color:#eaf6ff; touch-action:none; }
 #game-container { position:fixed; inset:0; }
 #game-canvas { width:100%; height:100%; display:block; }
@@ -36,18 +37,35 @@ html,body { width:100%; height:100%; overflow:hidden; background:#05080e; font-f
 #vignette.lowhp { box-shadow:inset 0 0 130px rgba(255,30,30,.55); animation:pulse 1s infinite; }
 @keyframes pulse { 50% { box-shadow:inset 0 0 160px rgba(255,30,30,.8);} }
 
-/* Touch */
+/* Touch — dynamic joystick + big thumb buttons */
 #touch-controls { position:absolute; inset:0; z-index:6; pointer-events:none; }
-#joystick { position:absolute; left:18px; bottom:calc(86px + env(safe-area-inset-bottom)); width:118px; height:118px; border-radius:50%; background:rgba(20,50,80,.35); border:1.5px solid rgba(140,220,255,.5); pointer-events:auto; }
-#joystick-knob { position:absolute; left:50%; top:50%; width:52px; height:52px; border-radius:50%; background:rgba(160,225,255,.55); transform:translate(-50%,-50%); }
-#touch-buttons { position:absolute; right:12px; bottom:calc(80px + env(safe-area-inset-bottom)); display:grid; grid-template-columns:repeat(2,64px); gap:10px; pointer-events:auto; }
-.tbtn { width:64px; height:64px; border-radius:50%; border:1.5px solid rgba(140,220,255,.6); background:rgba(10,35,60,.55); color:#eaf6ff; font-size:13px; font-weight:700; }
-.tbtn:active { background:rgba(80,180,255,.6); }
-.tbtn.small { height:48px; border-radius:24px; font-size:11px; }
-@media (orientation:portrait) { #touch-buttons { grid-template-columns:repeat(2,58px); } .tbtn { width:58px; height:58px; } }
-.tbtn.skill { border-color:rgba(140,255,200,.75); }
-.tbtn.burst { border-color:#ffd94d; color:#ffd94d; }
-.tbtn.burst.ready { background:rgba(255,180,0,.45); box-shadow:0 0 18px rgba(255,200,0,.8); }
+#joy-zone { position:absolute; left:0; bottom:0; width:58%; height:68%; pointer-events:auto; touch-action:none; }
+#joy-base { position:absolute; width:132px; height:132px; border-radius:50%; background:rgba(20,50,80,.32); border:2px solid rgba(140,220,255,.55); transform:translate(-50%,-50%); opacity:0; transition:opacity .15s; pointer-events:none; }
+#joy-base.active { opacity:1; }
+#joy-knob { position:absolute; left:50%; top:50%; width:58px; height:58px; border-radius:50%; background:rgba(160,225,255,.6); box-shadow:0 0 14px rgba(120,220,255,.6); transform:translate(-50%,-50%); }
+#touch-buttons { position:absolute; inset:0; pointer-events:none; }
+.tbtn { position:absolute; border-radius:50%; border:2px solid rgba(140,220,255,.65); background:rgba(10,35,60,.55); color:#eaf6ff; font-weight:800; pointer-events:auto; touch-action:none; text-shadow:0 1px 2px #000; }
+.tbtn:active { background:rgba(80,180,255,.65); transform:scale(.94); }
+#btn-attack { width:94px; height:94px; font-size:19px; right:calc(16px + env(safe-area-inset-right)); bottom:calc(104px + env(safe-area-inset-bottom)); border-color:#ffd94d; background:rgba(70,45,5,.55); }
+#btn-jump { width:74px; height:74px; font-size:15px; right:calc(124px + env(safe-area-inset-right)); bottom:calc(64px + env(safe-area-inset-bottom)); }
+#btn-dash { width:74px; height:74px; font-size:15px; right:calc(122px + env(safe-area-inset-right)); bottom:calc(152px + env(safe-area-inset-bottom)); }
+#btn-skill { width:70px; height:70px; font-size:14px; right:calc(28px + env(safe-area-inset-right)); bottom:calc(212px + env(safe-area-inset-bottom)); border-color:rgba(140,255,200,.8); }
+#btn-burst { width:66px; height:66px; font-size:14px; right:calc(108px + env(safe-area-inset-right)); bottom:calc(240px + env(safe-area-inset-bottom)); border-color:#ffd94d; color:#ffd94d; }
+#btn-burst.ready { background:rgba(255,180,0,.5); box-shadow:0 0 20px rgba(255,200,0,.85); }
+#btn-switch { width:64px; height:64px; font-size:13px; right:calc(204px + env(safe-area-inset-right)); bottom:calc(96px + env(safe-area-inset-bottom)); }
+#btn-shield { width:60px; height:60px; font-size:12px; right:calc(206px + env(safe-area-inset-right)); bottom:calc(176px + env(safe-area-inset-bottom)); }
+#btn-bail { width:54px; height:54px; font-size:11px; right:calc(212px + env(safe-area-inset-right)); bottom:calc(252px + env(safe-area-inset-bottom)); opacity:.85; }
+@media (orientation:landscape) {
+  #btn-attack { bottom:calc(64px + env(safe-area-inset-bottom)); }
+  #btn-jump { bottom:calc(28px + env(safe-area-inset-bottom)); }
+  #btn-dash { bottom:calc(112px + env(safe-area-inset-bottom)); }
+  #btn-skill { bottom:calc(162px + env(safe-area-inset-bottom)); }
+  #btn-burst { bottom:calc(184px + env(safe-area-inset-bottom)); }
+  #btn-switch { bottom:calc(56px + env(safe-area-inset-bottom)); }
+  #btn-shield { bottom:calc(128px + env(safe-area-inset-bottom)); }
+  #btn-bail { bottom:calc(196px + env(safe-area-inset-bottom)); }
+}
+@media (max-width:380px) { #btn-switch { right:calc(188px + env(safe-area-inset-right)); } #btn-shield { right:calc(190px + env(safe-area-inset-right)); } #btn-bail { right:calc(196px + env(safe-area-inset-right)); } }
 /* Genshin/Wuthering-style skill cluster (desktop display; touch uses buttons) */
 #skill-icons { position:absolute; right:14px; bottom:calc(96px + env(safe-area-inset-bottom)); display:flex; gap:10px; }
 @media (pointer:coarse) { #skill-icons { display:none; } }
@@ -65,9 +83,17 @@ html,body { width:100%; height:100%; overflow:hidden; background:#05080e; font-f
 @keyframes cutin { 0% { transform:translateX(-46px) skewX(-8deg); opacity:0;} 18% { opacity:1;} 80% { opacity:1;} 100% { transform:translateX(30px) skewX(-8deg); opacity:0;} }
 .dmg { font-family:"Hiragino Kaku Gothic ProN",sans-serif; font-style:italic; letter-spacing:.02em; }
 
+/* Nav marker, hint, pause */
+#nav-marker { position:absolute; left:50%; top:calc(52px + env(safe-area-inset-top)); transform:translateX(-50%); display:flex; align-items:center; gap:7px; background:rgba(0,12,24,.62); border:1px solid rgba(255,217,77,.65); border-radius:20px; padding:5px 14px 5px 10px; font-size:14px; font-weight:800; color:#ffe98a; text-shadow:0 1px 2px #000; white-space:nowrap; }
+#nav-arrow { display:inline-block; color:#ffd94d; font-size:15px; transition:transform .12s linear; }
+#pause-btn { position:absolute; right:12px; top:calc(178px + env(safe-area-inset-top)); width:48px; height:48px; border-radius:50%; border:1.5px solid rgba(140,220,255,.6); background:rgba(10,35,60,.6); color:#eaf6ff; font-size:19px; pointer-events:auto; touch-action:none; z-index:7; }
+#pause-btn:active { background:rgba(80,180,255,.6); }
+#hint { position:absolute; left:50%; bottom:calc(118px + env(safe-area-inset-bottom)); transform:translateX(-50%); background:rgba(0,16,30,.78); border:1.5px solid rgba(140,220,255,.7); border-radius:24px; padding:10px 22px; font-size:clamp(14px,4vw,18px); font-weight:800; white-space:nowrap; text-shadow:0 1px 2px #000; z-index:7; }
+@media (pointer:coarse) { #minimap { width:96px; } #pause-btn { top:calc(140px + env(safe-area-inset-top)); } #trigger-slots { bottom:calc(10px + env(safe-area-inset-bottom)); } .slot { width:56px; font-size:10px; } }
+
 /* Overlays */
 .overlay { position:absolute; inset:0; z-index:10; display:flex; align-items:center; justify-content:center; background:radial-gradient(ellipse at center, rgba(6,24,44,.72), rgba(2,6,12,.94)); padding:14px; overflow-y:auto; }
-.panel { max-width:640px; width:100%; text-align:center; background:rgba(4,18,34,.82); border:1px solid rgba(110,210,255,.45); border-radius:14px; padding:clamp(18px,4vw,38px); box-shadow:0 0 60px rgba(40,160,255,.25); margin:auto; }
+.panel { max-width:640px; width:100%; max-height:calc(100dvh - 24px); overflow-y:auto; text-align:center; background:rgba(4,18,34,.82); border:1px solid rgba(110,210,255,.45); border-radius:14px; padding:clamp(18px,4vw,38px); box-shadow:0 0 60px rgba(40,160,255,.25); margin:auto; }
 .logo-sub { letter-spacing:.42em; font-size:12px; color:#8fdcff; }
 .logo { font-size:clamp(38px,9vw,64px); font-weight:900; letter-spacing:.06em; background:linear-gradient(180deg,#fff,#7fd4ff); -webkit-background-clip:text; background-clip:text; color:transparent; margin:6px 0 10px; }
 .tagline { line-height:1.7; font-size:14.5px; }
