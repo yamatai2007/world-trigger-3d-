@@ -5,14 +5,14 @@
 // button on returning players' devices. Strategy now:
 //  - HTML / JS / CSS: NETWORK-FIRST (fresh code whenever online, cache
 //    only as an offline fallback), so a deployed build is picked up
-//    whole, never mixed. Module URLs also carry ?v=16 (see index.html /
+//    whole, never mixed. Module URLs also carry ?v=17 (see index.html /
 //    js imports), so even a cached entry can never pair a v7 page with
 //    pre-v7 modules.
 //  - vendor/, icons and assets/*.glb (round-11 Blender models; immutable
 //    within a build, versioned by the cache name): cache-first for
 //    speed and full offline play. If a GLB is missing from the cache
 //    AND the network, models.js simply keeps the procedural models.
-const CACHE = 'trigger-on-v16';
+const CACHE = 'trigger-on-v17';
 const ASSETS = [
   './', './index.html', './manifest.webmanifest',
   './css/style.css',
@@ -22,6 +22,20 @@ const ASSETS = [
   './assets/player.glb', './assets/marmod.glb', './assets/bamster.glb',
   './assets/ilgar.glb', './assets/rabbit.glb',
   './vendor/three.module.js',
+  './vendor/addons/loaders/GLTFLoader.js',
+  './vendor/addons/utils/BufferGeometryUtils.js',
+  // Round-17 post-processing chain (bloom) — precached so offline
+  // play keeps the composer path too.
+  './vendor/addons/postprocessing/EffectComposer.js',
+  './vendor/addons/postprocessing/Pass.js',
+  './vendor/addons/postprocessing/RenderPass.js',
+  './vendor/addons/postprocessing/ShaderPass.js',
+  './vendor/addons/postprocessing/UnrealBloomPass.js',
+  './vendor/addons/postprocessing/OutputPass.js',
+  './vendor/addons/postprocessing/MaskPass.js',
+  './vendor/addons/shaders/CopyShader.js',
+  './vendor/addons/shaders/LuminosityHighPassShader.js',
+  './vendor/addons/shaders/OutputShader.js',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png',
   './icons/apple-touch-icon.png', './icons/icon.svg'
 ];
