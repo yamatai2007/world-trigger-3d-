@@ -1,15 +1,15 @@
 // main.js — game glue: renderer/camera, input (PC + touch, any orientation),
 // mission phases, hostile projectiles, bail out, hitstop/slow-mo timescale.
 import * as THREE from 'three';
-import { buildWorld, BOSS_POS, groundHeightAt, collidesAt, camBlockedAt } from './world.js?v=16';
-import { Player } from './player.js?v=16';
-import { TriggerSystem, firstWallHit } from './triggers.js?v=16';
-import { spawnWave, spawnBoss, setHitboxDebug, PLAYER_HURT_R, PLAYER_HURT_H } from './enemies.js?v=16';
-import { Effects } from './effects.js?v=16';
-import { UI } from './ui.js?v=16';
-import { audio } from './audio.js?v=16';
-import { loadSave, persistSave, applyMissionResult, stageDef, isStageUnlocked, rankFor, nextRank, isUnlocked, applyPreset, sanitizeLoadout, MAIN_TRIGGERS, SUB_TRIGGERS } from './save.js?v=16';
-import { loadModels, getModelStatus } from './models.js?v=16';
+import { buildWorld, BOSS_POS, groundHeightAt, collidesAt, camBlockedAt } from './world.js?v=17';
+import { Player } from './player.js?v=17';
+import { TriggerSystem, firstWallHit } from './triggers.js?v=17';
+import { spawnWave, spawnBoss, setHitboxDebug, PLAYER_HURT_R, PLAYER_HURT_H } from './enemies.js?v=17';
+import { Effects } from './effects.js?v=17';
+import { UI } from './ui.js?v=17';
+import { audio } from './audio.js?v=17';
+import { loadSave, persistSave, applyMissionResult, stageDef, isStageUnlocked, rankFor, nextRank, isUnlocked, applyPreset, sanitizeLoadout, MAIN_TRIGGERS, SUB_TRIGGERS } from './save.js?v=17';
+import { loadModels, getModelStatus } from './models.js?v=17';
 
 const canvas = document.getElementById('game-canvas');
 // Round-13 quality setting: 自動 / 高 / 低， persisted in localStorage
@@ -31,6 +31,7 @@ try {
   throw e;
 }
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.info.autoReset = false; // round-17: manual per-frame reset in animate() so draw calls can be measured across the composer passes
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 600);
 
@@ -114,7 +115,7 @@ const game = {
     this.ui.updateBossBar(this.boss);
   },
   enemyShoot(from, speed, dmg) {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.34, 0.34), new THREE.MeshBasicMaterial({ color: 0xffcf3f }));
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.34, 0.34), new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffcf3f).multiplyScalar(1.35) })); // HDR: hostile Trion cubes bloom too (round-17)
     mesh.position.copy(from.pos).y += from.aimHeight; scene.add(mesh);
     const dir = this.player.pos.clone().setY(this.player.pos.y + 1.1).sub(mesh.position).normalize();
     this.hostile.push({ mesh, vel: dir.multiplyScalar(speed), dmg, life: 3 });
@@ -165,6 +166,61 @@ function applyQuality() {
     if (sun) sun.castShadow = true;
     effects?.setParticleScale(1);
   }
+  // Round-17: subtle per-quality color grade via exposure (the bloom
+  // policy rides along — see the post-processing block below).
+  renderer.toneMappingExposure = qualityMode === 'high' ? 1.27 : qualityMode === 'low' ? 1.15 : 1.22;
+  updateBloomPolicy();
+  syncPostSize();
+}
+// ---------- post-processing: UnrealBloom (round-17) ----------
+// EffectComposer + UnrealBloomPass + OutputPass, vendored under
+// vendor/addons/ (three r160, matching the core). Loaded with a
+// DYNAMIC import (same pattern as models.js GLTFLoader) so the Node
+// sim never touches it and ANY failure — import, constructor, WebGL
+// quirk — leaves `composer` null and the game renders exactly as
+// before on the plain path. The bloom threshold sits at 1.0: only
+// HDR values ABOVE 1.0 bloom, which in this scene means the Trion
+// emissives (GLB glow parts are multiplied up to 1.7x in the toon
+// conversion, weapon/projectile colors are authored >1 in
+// triggers.js, effect instance colors are HDR-boosted in
+// effects.js). The town's lit surfaces and the sky stay at/below 1.0
+// in the pass's luminance test and do not wash out.
+// Policy: 高 = bloom on; 自動 = on, but disabled while dynamic
+// resolution sits at its lowest step; 低 = off (plain path).
+let composer = null, bloomPass = null, bloomOn = false;
+function updateBloomPolicy() {
+  bloomOn = !!composer && qualityMode !== 'low' &&
+    !(qualityMode === 'auto' && prLevel >= PR_STEPS.length - 1);
+}
+function syncPostSize() {
+  if (!composer) return;
+  composer.setPixelRatio(renderer.getPixelRatio());
+  composer.setSize(innerWidth, innerHeight);
+  if (bloomPass) { // bloom internally at HALF resolution (the pass's own mip chain blurs from there)
+    const pr = renderer.getPixelRatio();
+    bloomPass.setSize(Math.max(2, Math.round(innerWidth * pr / 2)), Math.max(2, Math.round(innerHeight * pr / 2)));
+  }
+}
+async function initPost() {
+  try {
+    const [ec, rp, ub, op] = await Promise.all([
+      import('three/addons/postprocessing/EffectComposer.js'),
+      import('three/addons/postprocessing/RenderPass.js'),
+      import('three/addons/postprocessing/UnrealBloomPass.js'),
+      import('three/addons/postprocessing/OutputPass.js'),
+    ]);
+    const c = new ec.EffectComposer(renderer);
+    c.addPass(new rp.RenderPass(scene, camera));
+    const b = new ub.UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.55, 0.45, 1.0);
+    c.addPass(b);
+    c.addPass(new op.OutputPass());
+    composer = c; bloomPass = b;
+    syncPostSize();
+    updateBloomPolicy();
+  } catch (e) {
+    composer = null; bloomPass = null; bloomOn = false;
+    console.warn('post-processing unavailable — plain renderer path:', e);
+  }
 }
 function initWorld() {
   const q = quality();
@@ -180,6 +236,7 @@ function initWorld() {
   applyQuality();
 }
 initWorld();
+initPost(); // round-17 bloom: async, best-effort (plain path on any failure)
 // Quality radios: reflect the stored mode, persist + apply on change.
 document.querySelectorAll('input[name="quality"]').forEach(r => {
   r.checked = r.value === qualityMode;
@@ -651,7 +708,7 @@ function startMission() {
   ui.showHud(); ui.centerMsg(def.name + ' — トリガーオン！', 1500);
   ui.setHint('① 左側を触って移動しよう');
 }
-function resize() { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
+function resize() { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); syncPostSize(); }
 addEventListener('resize', resize); resize();
 
 // ---------- loop ----------
@@ -741,12 +798,14 @@ function animate() {
         prLevel++; prLastStep = now; prUpTime = 0;
         renderer.setPixelRatio(PR_STEPS[prLevel]);
         if (prLevel >= PR_STEPS.length - 1) { if (world?.userData?.sun) world.userData.sun.castShadow = false; effects.setParticleScale(0.5); }
+        updateBloomPolicy(); syncPostSize(); // round-17: lowest step also drops bloom (auto policy)
         ui.centerMsg('画質を自動調整しました', 900);
       } else if (emaFps > 57 && prUpTime >= 4 && prLevel > 0) {
         prLevel--; prLastStep = now; prUpTime = 0;
         renderer.setPixelRatio(PR_STEPS[prLevel]);
         if (world?.userData?.sun) world.userData.sun.castShadow = true;
         if (prLevel < PR_STEPS.length - 1) effects.setParticleScale(1);
+        updateBloomPolicy(); syncPostSize();
       }
     }
   }
@@ -796,7 +855,13 @@ function animate() {
     camera.lookAt(p.x, p.y + 1.6, p.z);
   }
   if (shotCam) { camera.position.copy(shotCam.pos); camera.lookAt(shotCam.look); } // ?shot=1 stills only
-  renderer.render(scene, camera);
+  // Round-17: bloom path when the composer is live and policy allows;
+  // otherwise the exact pre-r17 plain render. info.reset() pairs with
+  // autoReset=false (set once below) so __shot.drawCalls() can report
+  // a whole frame's calls, composer passes included.
+  renderer.info.reset();
+  if (composer && bloomOn) composer.render();
+  else renderer.render(scene, camera);
 }
 animate();
 
@@ -815,6 +880,8 @@ if (new URLSearchParams(location.search).get('shot') === '1') {
   window.__shot = {
     game,
     status: () => getModelStatus(),
+    drawCalls: () => renderer.info.render.calls,
+    post: () => ({ composer: !!composer, bloomOn, quality: qualityMode }),
     usingGLB: () => !!(game.player && game.player.usingGLB),
     start: () => startGame(),
     freeze: (v = true) => { shotFreeze = v; },

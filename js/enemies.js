@@ -1,10 +1,10 @@
 // enemies.js — Procedural Trion soldiers with distinct silhouettes + AI.
 // Marmod (burrow melee) / Bamster (charge) / Ilgar (flying bomber) / Rabbit (boss).
 import * as THREE from 'three';
-import { audio } from './audio.js?v=16';
-import { groundHeightAt, getColliders } from './world.js?v=16';
-import { getModel } from './models.js?v=16';
-import { makeBlobShadow } from './effects.js?v=16';
+import { audio } from './audio.js?v=17';
+import { groundHeightAt, getColliders } from './world.js?v=17';
+import { getModel } from './models.js?v=17';
+import { makeBlobShadow } from './effects.js?v=17';
 
 // Player hurtbox (round-9): ONE consistent cylinder for every enemy-side
 // damage test — radius 0.55, height 1.7 (see player.js PLAYER_HURT_R/H).
@@ -33,7 +33,15 @@ const HULL_MAT = new THREE.MeshBasicMaterial({ color: 0x0d1522, side: THREE.Back
 function toonMat(mt) {
   const e = mt.emissive, glow = e && (mt.emissiveIntensity || 0) > 0.05 && (e.r + e.g + e.b) > 0.05;
   if (glow) return new THREE.MeshBasicMaterial({ color: e.clone().multiplyScalar(Math.min(1.7, mt.emissiveIntensity || 1)) });
-  return new THREE.MeshToonMaterial({ color: mt.color, gradientMap: _grad });
+  // Round-17: Ilgar wing membranes — a whisper of translucency (0.96)
+  // plus a warm emissive tint so the wings read as membrane, not plate.
+  if (mt.name && mt.name.indexOf('ilgarWing') === 0) {
+    return new THREE.MeshToonMaterial({ color: mt.color, gradientMap: _grad, transparent: true, opacity: 0.96, emissive: 0x2a1a05 });
+  }
+  const m2 = new THREE.MeshToonMaterial({ color: mt.color, gradientMap: _grad });
+  if (mt.map) m2.map = mt.map; // round-17: keep any authored map
+  if (mt.vertexColors) m2.vertexColors = true;
+  return m2;
 }
 function addHull(o) {
   o.geometry.computeBoundingBox();

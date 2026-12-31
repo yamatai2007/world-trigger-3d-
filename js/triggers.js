@@ -13,9 +13,9 @@
 // Meteor explosive), blade combos resolved here. All damage uses the
 // round-9 hurtbox tests.
 import * as THREE from 'three';
-import { audio } from './audio.js?v=16';
-import { MAIN_TRIGGERS, defaultLoadout, mainDef } from './save.js?v=16';
-import { getColliders } from './world.js?v=16';
+import { audio } from './audio.js?v=17';
+import { MAIN_TRIGGERS, defaultLoadout, mainDef } from './save.js?v=17';
+import { getColliders } from './world.js?v=17';
 
 // Round-15 (user demand): shooter cubes must NOT pass through
 // buildings. Segment-vs-AABB slab test against the world colliders —
@@ -113,7 +113,10 @@ export class TriggerSystem {
     this.cubeGroup.position.set(0, 1.34, 0.62);
     p.group.add(this.cubeGroup);
     const mkCube = (build) => { const grp = new THREE.Group(); build(grp); grp.visible = false; this.cubeGroup.add(grp); return grp; };
-    const basic = (c, o = .8) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o });
+    // Round-17: weapon/cube colors are authored HDR (>1) so they alone
+    // cross the bloom threshold; on the plain path they clip to a hot,
+    // near-white Trion read, which suits the glow grammar.
+    const basic = (c, o = .8) => new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(1.5), transparent: true, opacity: o });
     const cubeCluster = (center, sat, s = 1) => (g => {
       const c = new THREE.Mesh(new THREE.BoxGeometry(0.26 * s, 0.26 * s, 0.26 * s), basic(center, .92)); g.add(c);
       for (const [ox, oy] of [[0.24, 0.1], [-0.24, 0.1], [0.1, -0.24], [-0.1, 0.26]]) { const m = new THREE.Mesh(new THREE.BoxGeometry(0.13 * s, 0.13 * s, 0.13 * s), basic(sat, .9)); m.position.set(ox * s, oy * s, 0); g.add(m); }
@@ -237,11 +240,11 @@ export class TriggerSystem {
     return new THREE.Vector3(Math.sin(p.yaw), 0.06, Math.cos(p.yaw)).normalize();
   }
   spawnCube(pos, dir, speed, dmg, opts = {}) {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.3), new THREE.MeshBasicMaterial({ color: opts.color || 0x9fe8ff, transparent: true, opacity: 0.95 }));
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.3), new THREE.MeshBasicMaterial({ color: new THREE.Color(opts.color || 0x9fe8ff).multiplyScalar(1.5), transparent: true, opacity: 0.95 }));
     if (opts.meshScale) mesh.scale.setScalar(opts.meshScale); // charged cubes / Meteor read visibly bigger
     mesh.position.copy(pos); this.scene.add(mesh);
     if (opts.cluster) { // Asteroid carrier reads as a CLUSTER of cubes before it splits (round-8)
-      const satMat = new THREE.MeshBasicMaterial({ color: 0xcdf3ff, transparent: true, opacity: 0.9 });
+      const satMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xcdf3ff).multiplyScalar(1.5), transparent: true, opacity: 0.9 });
       for (const [ox, oy, oz] of [[0.26, 0.12, 0], [-0.26, -0.1, 0.08], [0.08, 0.26, -0.1], [-0.1, -0.26, -0.06]]) {
         const s = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.15, 0.15), satMat); s.position.set(ox, oy, oz); mesh.add(s);
       }
@@ -274,7 +277,7 @@ export class TriggerSystem {
   // boosts speed / reach via opts.
   spawnSlashWave(pos, dir, dmg, color = 0xffe97a, scale = 1, opts = {}) {
     const geo = new THREE.TorusGeometry(1.05 * scale, 0.13 * scale, 6, 22, Math.PI * 0.85);
-    const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95 }));
+    const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(1.35), transparent: true, opacity: 0.95 }));
     mesh.position.copy(pos); mesh.lookAt(pos.clone().add(dir)); mesh.rotateX(Math.PI / 2.4);
     this.scene.add(mesh);
     const glow = new THREE.Mesh(new THREE.TorusGeometry(1.12 * scale, 0.3 * scale, 6, 22, Math.PI * 0.85), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.4 }));

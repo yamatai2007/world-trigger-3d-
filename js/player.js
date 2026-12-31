@@ -2,10 +2,10 @@
 // parts are pivot groups animated in code: idle / run / dash lean / jump / attack poses.
 // Toon Lambert materials + BackSide outline shells on main parts.
 import * as THREE from 'three';
-import { groundHeightAt, collidesAt, WORLD_SIZE } from './world.js?v=16';
-import { audio } from './audio.js?v=16';
-import { getModel } from './models.js?v=16';
-import { makeBlobShadow } from './effects.js?v=16';
+import { groundHeightAt, collidesAt, WORLD_SIZE } from './world.js?v=17';
+import { audio } from './audio.js?v=17';
+import { getModel } from './models.js?v=17';
+import { makeBlobShadow } from './effects.js?v=17';
 
 // Player hurtbox (round-9): ONE consistent cylinder used by every
 // enemy-side damage test (enemy melee strikes, Ilgar bombs, hostile
@@ -114,6 +114,51 @@ export function buildAgentModel() {
 // emissive Trion glow parts, plus a BackSide outline hull (dark navy)
 // on every substantial part so the silhouette pops like anime key art.
 const HULL_MAT = new THREE.MeshBasicMaterial({ color: 0x0d1522, side: THREE.BackSide });
+
+// Round-17: Jin's jersey fabric print, generated ONCE at runtime and
+// applied to the GLB's lathe-turned jacketBody (which carries UVs
+// since this round: u wraps the body — front 0.75, back 0.25 — and v
+// runs hem 0 -> neck 1). Near-white luminance art: the toon material's
+// blue multiplies it, so seams read as shading and the Tamakoma ring
+// print on the back reads as a pale transfer print. Deliberately NOT
+// baked into the GLB: keeps the asset small and the Node GLB harness
+// texture-free.
+let _jacketTex = null;
+function jacketTexture() {
+  if (_jacketTex) return _jacketTex;
+  try { return makeJacketTexture(); } catch (e) { return null; } // a texture failure must never break the model swap
+}
+function makeJacketTexture() {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 512;
+  const c = cv.getContext('2d');
+  c.fillStyle = '#eef1f4'; c.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 2600; i++) { c.fillStyle = Math.random() > 0.5 ? '#e2e7ec' : '#f8fafc'; c.globalAlpha = 0.35; c.fillRect(Math.random() * 512, Math.random() * 512, 1.6, 3.2); }
+  c.globalAlpha = 1;
+  c.strokeStyle = 'rgba(120,134,150,0.16)'; c.lineWidth = 1;
+  for (let x = 0; x < 512; x += 7) { c.beginPath(); c.moveTo(x, 0); c.lineTo(x, 512); c.stroke(); }
+  c.strokeStyle = 'rgba(52,66,84,0.5)'; c.lineWidth = 2.4;
+  for (const y of [26, 38, 512 - 38, 512 - 26]) { c.beginPath(); c.moveTo(0, y); c.lineTo(512, y); c.stroke(); }
+  c.setLineDash([7, 5]); c.lineWidth = 1.6; c.strokeStyle = 'rgba(52,66,84,0.4)';
+  for (const y of [47, 512 - 47]) { c.beginPath(); c.moveTo(0, y); c.lineTo(512, y); c.stroke(); }
+  c.setLineDash([]);
+  // front placket shading (u 0.75 -> x 384): soft dark strip under the zipper
+  const gr = c.createLinearGradient(368, 0, 400, 0);
+  gr.addColorStop(0, 'rgba(40,52,68,0)'); gr.addColorStop(0.5, 'rgba(40,52,68,0.30)'); gr.addColorStop(1, 'rgba(40,52,68,0)');
+  c.fillStyle = gr; c.fillRect(368, 30, 32, 452);
+  // Tamakoma ring print on the back (u 0.25 -> x 128, v 0.66 -> y 174).
+  // Deep-navy print: a white print washed out tone-on-tone against the
+  // multiplied blue (verified in the round-17 back-view screenshot).
+  c.strokeStyle = 'rgba(13,27,48,0.88)'; c.lineWidth = 9;
+  c.beginPath(); c.arc(128, 174, 37, 0, Math.PI * 2); c.stroke();
+  c.fillStyle = 'rgba(13,27,48,0.88)';
+  c.beginPath(); c.moveTo(128, 150); c.lineTo(152, 174); c.lineTo(128, 198); c.lineTo(104, 174); c.closePath(); c.fill();
+  c.fillStyle = 'rgba(250,252,255,0.9)';
+  c.beginPath(); c.moveTo(128, 162); c.lineTo(140, 174); c.lineTo(128, 186); c.lineTo(116, 174); c.closePath(); c.fill();
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  _jacketTex = t; return t;
+}
+
 function toonifyGLB(root, withHulls) {
   root.traverse(o => {
     if (!o.isMesh || o.userData.hull) return;
@@ -124,7 +169,10 @@ function toonifyGLB(root, withHulls) {
         o.material = new THREE.MeshBasicMaterial({ color: e.clone().multiplyScalar(Math.min(1.7, mt.emissiveIntensity || 1)) });
         o.userData.glow = true;
       } else {
-        o.material = new THREE.MeshToonMaterial({ color: mt.color, gradientMap: _grad });
+        const m2 = new THREE.MeshToonMaterial({ color: mt.color, gradientMap: _grad });
+        if (mt.map) m2.map = mt.map; // round-17: keep any authored map
+        if (o.name === 'jacketBody') { const jt = jacketTexture(); if (jt) m2.map = jt; } // round-17 fabric print
+        o.material = m2;
       }
     }
     if (withHulls && !o.userData.glow) {

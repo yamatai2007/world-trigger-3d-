@@ -8,6 +8,10 @@ const MAX_PARTICLES = 900;
 // them. Hard caps now; the oldest entry is disposed to make room.
 const MAX_RINGS = 42, MAX_STREAKS = 60, MAX_GHOSTS = 10, MAX_DMG_NODES = 24, MAX_BEAMS = 24;
 const BEAM_GEO = new THREE.CylinderGeometry(0.55, 0.9, 7.5, 12, 1, true);
+// Round-17: particle instance colors are stored HDR-boosted so Trion
+// sparks/shards/dissolve cubes exceed the bloom threshold (1.0) in the
+// composer's linear buffer; on the plain path they simply read brighter.
+const HDR_BOOST = 1.35;
 const FLASH_GEO = new THREE.SphereGeometry(1, 12, 9);
 
 // Round-15 blob shadows: characters read as "floating" under a high
@@ -66,7 +70,7 @@ export class Effects {
     for (let i = 0; i < count; i++) {
       if (this.active.length >= MAX_PARTICLES) break;
       const v = new THREE.Vector3((Math.random() - .5), Math.random() * .9, (Math.random() - .5)).normalize().multiplyScalar(speed * (0.4 + Math.random() * 0.8));
-      this.active.push({ p: pos.clone(), v, life: life * (0.6 + Math.random() * 0.7), maxLife: life, color: new THREE.Color(color), size: 0.6 + Math.random() * 0.9, gravity });
+      this.active.push({ p: pos.clone(), v, life: life * (0.6 + Math.random() * 0.7), maxLife: life, color: new THREE.Color(color).multiplyScalar(HDR_BOOST), size: 0.6 + Math.random() * 0.9, gravity });
     }
   }
   trail(pos, color = 0x66d9ff) { this.burst(pos, color, 1, 0.4, 0.28, 0); }
@@ -81,7 +85,7 @@ export class Effects {
       const th = Math.random() * Math.PI * 2, ph = Math.acos(2 * Math.random() - 1), r = 0.7 + Math.random() * 0.7;
       const p = new THREE.Vector3(target.x + r * Math.sin(ph) * Math.cos(th), target.y + r * Math.cos(ph) * 0.7, target.z + r * Math.sin(ph) * Math.sin(th));
       const v = target.clone().sub(p).multiplyScalar(3.6 + Math.random() * 1.2);
-      this.active.push({ p, v, life: 0.3, maxLife: 0.3, color: new THREE.Color(color), size: 0.5 + Math.random() * 0.5, gravity: 0 });
+      this.active.push({ p, v, life: 0.3, maxLife: 0.3, color: new THREE.Color(color).multiplyScalar(HDR_BOOST), size: 0.5 + Math.random() * 0.5, gravity: 0 });
     }
   }
   // Big, fast glowing cube shards for hit impacts (round-5 hit feel):
@@ -91,7 +95,7 @@ export class Effects {
     for (let i = 0; i < count; i++) {
       if (this.active.length >= MAX_PARTICLES) break;
       const v = new THREE.Vector3((Math.random() - .5), Math.random() * .85, (Math.random() - .5)).normalize().multiplyScalar(speed * (0.5 + Math.random() * 0.7));
-      this.active.push({ p: pos.clone(), v, life: 0.42 * (0.7 + Math.random() * 0.6), maxLife: 0.42, color: new THREE.Color(color), size: 1.35 + Math.random() * 1.1, gravity: -13 });
+      this.active.push({ p: pos.clone(), v, life: 0.42 * (0.7 + Math.random() * 0.6), maxLife: 0.42, color: new THREE.Color(color).multiplyScalar(HDR_BOOST), size: 1.35 + Math.random() * 1.1, gravity: -13 });
     }
   }
   // Trion-cube dissolve for enemy deaths: chunky cubes that pop outward
@@ -101,7 +105,7 @@ export class Effects {
     for (let i = 0; i < count; i++) {
       if (this.active.length >= MAX_PARTICLES) break;
       const v = new THREE.Vector3((Math.random() - .5), Math.random() * .95, (Math.random() - .5)).normalize().multiplyScalar(2.1 + Math.random() * 2.6);
-      this.active.push({ p: pos.clone(), v, life: 0.85 * (0.7 + Math.random() * 0.6), maxLife: 0.85, color: new THREE.Color(color), size: 1.6 + Math.random() * 1.5, gravity: -3.2 });
+      this.active.push({ p: pos.clone(), v, life: 0.85 * (0.7 + Math.random() * 0.6), maxLife: 0.85, color: new THREE.Color(color).multiplyScalar(HDR_BOOST), size: 1.6 + Math.random() * 1.5, gravity: -3.2 });
     }
   }
   // Tiny haptic taps (mobile only; no-op where navigator.vibrate is absent).

@@ -1,6 +1,7 @@
 // world.js — Mikado City: streets, toon buildings w/ rooftops, Border HQ, river+bridge,
 // forbidden zone, mountains, lamps. Exports colliders + ground-height helpers.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 export const WORLD_SIZE = 190; // playable half-extent ~ +/-95
 const colliders = []; // {minX,maxX,minZ,maxZ,height}
@@ -24,13 +25,84 @@ export function camBlockedAt(x, z, y) {
 
 const _grad = (() => { const t = new THREE.DataTexture(new Uint8Array([100, 165, 225, 255]), 4, 1, THREE.RedFormat); t.minFilter = t.magFilter = THREE.NearestFilter; t.needsUpdate = true; return t; })();
 function toon(color, opts = {}) { return new THREE.MeshToonMaterial({ color, gradientMap: _grad, ...opts }); }
-function noiseTexture(base, flecks, n = 2600, size = 256) {
+function noiseTexture(base, flecks, n = 2600, size = 256, wear = false) {
   const cv = document.createElement('canvas'); cv.width = cv.height = size;
   const c = cv.getContext('2d'); c.fillStyle = base; c.fillRect(0, 0, size, size);
+  if (wear) { // round-17: large soft wear patches (oil stains / patched asphalt) under the grain
+    for (let i = 0; i < 9; i++) {
+      const x = Math.random() * size, y = Math.random() * size, r = 26 + Math.random() * 60;
+      const gr = c.createRadialGradient(x, y, 0, x, y, r);
+      const dark = Math.random() > 0.45;
+      gr.addColorStop(0, dark ? 'rgba(38,42,48,0.20)' : 'rgba(228,232,238,0.13)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+      c.fillStyle = gr; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill();
+    }
+  }
   for (let i = 0; i < n; i++) { c.fillStyle = flecks[(Math.random() * flecks.length) | 0]; c.globalAlpha = 0.12 + Math.random() * 0.3; const w = 1 + Math.random() * 5; c.fillRect(Math.random() * size, Math.random() * size, w, w * (0.4 + Math.random())); }
   c.globalAlpha = 0.16; c.strokeStyle = flecks[0];
   for (let i = 0; i < 7; i++) { c.beginPath(); let x = Math.random() * size, y = Math.random() * size; c.moveTo(x, y); for (let j = 0; j < 4; j++) { x += (Math.random() - .5) * 60; y += (Math.random() - .5) * 60; c.lineTo(x, y); } c.stroke(); }
+  c.globalAlpha = 1;
   const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+// Round-17 road texture: near-white luminance art (the toon color
+// multiplies it, keeping the tuned road tone) — grain + wear, white
+// edge lines, and the center dash DRAWN IN. This replaces the ~350
+// individual dash planes the old loop spawned (one per 8m per road).
+function roadTexture() {
+  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64;
+  const c = cv.getContext('2d');
+  c.fillStyle = '#d9d9d9'; c.fillRect(0, 0, 256, 64);
+  for (let i = 0; i < 5; i++) { // wear blotches
+    const x = Math.random() * 256, y = Math.random() * 64, r = 18 + Math.random() * 34;
+    const gr = c.createRadialGradient(x, y, 0, x, y, r);
+    gr.addColorStop(0, 'rgba(52,56,62,0.16)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    c.fillStyle = gr; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill();
+  }
+  for (let i = 0; i < 1500; i++) { c.fillStyle = Math.random() > 0.5 ? '#c4c4c4' : '#ececec'; c.globalAlpha = 0.25; c.fillRect(Math.random() * 256, Math.random() * 64, 1.6, 1.6); }
+  c.globalAlpha = 1;
+  c.fillStyle = '#f4f4ec'; c.fillRect(0, 2, 256, 3); c.fillRect(0, 59, 256, 3); // edge lines (both sides: texture is symmetric)
+  c.fillStyle = '#f7f3da'; c.fillRect(28, 29, 92, 6); // center dash (one per ~7.7m tile)
+  const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+}
+// Round-17 sidewalk texture: concrete with tile seams (same
+// luminance-multiply convention as the road).
+function walkTexture() {
+  const cv = document.createElement('canvas'); cv.width = 128; cv.height = 32;
+  const c = cv.getContext('2d');
+  c.fillStyle = '#dedede'; c.fillRect(0, 0, 128, 32);
+  for (let i = 0; i < 420; i++) { c.fillStyle = Math.random() > 0.5 ? '#c9c9c9' : '#efefef'; c.globalAlpha = 0.3; c.fillRect(Math.random() * 128, Math.random() * 32, 1.4, 1.4); }
+  c.globalAlpha = 1; c.fillStyle = '#a8a8a8';
+  c.fillRect(0, 0, 2, 32); c.fillRect(64, 0, 2, 32); // cross seams (tile every ~1.25m at repeat 80)
+  c.fillRect(0, 15, 128, 2); // longitudinal seam
+  const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+}
+// Round-17 plaza tiles (fountain plaza + HQ forecourt): large stone
+// tiles with grout lines and per-tile tone jitter.
+function plazaTexture() {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+  const c = cv.getContext('2d');
+  const cell = 64;
+  for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
+    const v = 208 + ((Math.random() * 22) | 0);
+    c.fillStyle = `rgb(${v},${v - 3},${v - 10})`; c.fillRect(x * cell, y * cell, cell, cell);
+    for (let i = 0; i < 60; i++) { c.fillStyle = Math.random() > 0.5 ? '#c6c6c6' : '#e8e8e8'; c.globalAlpha = 0.25; c.fillRect(x * cell + Math.random() * cell, y * cell + Math.random() * cell, 1.6, 1.6); }
+  }
+  c.globalAlpha = 1; c.fillStyle = '#9aa0a6';
+  for (let i = 0; i <= 4; i++) { c.fillRect(i * cell - 1, 0, 3, 256); c.fillRect(0, i * cell - 1, 256, 3); }
+  const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+}
+// Round-17 merged-prop helper: many small boxes -> ONE mesh (one draw
+// call). Entries: [w, h, d, x, y, z] or [w, h, d, x, y, z, rotY].
+function mergedBoxes(list, material, shadow = false) {
+  const geos = list.map(([w, h, d, x, y, z, ry]) => {
+    const g = new THREE.BoxGeometry(w, h, d);
+    if (ry) g.rotateY(ry);
+    g.translate(x, y, z);
+    return g;
+  });
+  const m = new THREE.Mesh(mergeGeometries(geos), material);
+  m.castShadow = shadow; m.receiveShadow = true;
+  for (const g of geos) g.dispose();
+  return m;
 }
 function box(w, h, d, color, x, y, z, parent, shadow = true) {
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), toon(color));
@@ -43,7 +115,7 @@ export function buildWorld(scene, quality) {
   // Sky / fog / time-of-day lighting — SUNSET anime grade (round-8):
   // deep blue zenith -> pink band -> orange horizon, warm-tinted sun.
   scene.background = new THREE.Color(0xf2a56b); // dome covers it; kept as fallback
-  scene.fog = new THREE.Fog(0xecc9a3, 60, quality === 'high' ? 230 : 160);
+  scene.fog = new THREE.Fog(0xecc9a3, 55, quality === 'high' ? 215 : 160); // round-17: slightly deeper fog = more depth falloff
   { // gradient sky dome (orange-pink horizon -> blue zenith)
     const cv = document.createElement('canvas'); cv.width = 4; cv.height = 256;
     const c = cv.getContext('2d'); const gr = c.createLinearGradient(0, 0, 0, 256);
@@ -65,6 +137,25 @@ export function buildWorld(scene, quality) {
   // Sun disc + clouds (fake sky interest)
   const sunDisc = new THREE.Mesh(new THREE.CircleGeometry(11, 24), new THREE.MeshBasicMaterial({ color: 0xffe9b8, fog: false }));
   sunDisc.position.set(150, 150, 90); sunDisc.lookAt(0, 0, 0); world.add(sunDisc);
+  // Round-17: sun GLOW — two soft radial sprites along the sun
+  // direction (wide haze + hot core) so the light source reads in the
+  // sky instead of a lone hard disc. Additive, fog-exempt, and their
+  // colors stay <= 1.0 so they never trip the bloom threshold.
+  const glowTex = (() => {
+    const cv = document.createElement('canvas'); cv.width = cv.height = 128;
+    const c = cv.getContext('2d');
+    const gr = c.createRadialGradient(64, 64, 0, 64, 64, 64);
+    gr.addColorStop(0, 'rgba(255,244,214,0.95)'); gr.addColorStop(0.35, 'rgba(255,214,150,0.45)'); gr.addColorStop(1, 'rgba(255,190,120,0)');
+    c.fillStyle = gr; c.fillRect(0, 0, 128, 128);
+    const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
+  })();
+  for (const [dist, size, op] of [[392, 210, 0.55], [388, 84, 0.8]]) {
+    const sm = new THREE.SpriteMaterial({ map: glowTex, transparent: true, opacity: op, depthWrite: false, fog: false, blending: THREE.AdditiveBlending });
+    const sp = new THREE.Sprite(sm);
+    sp.position.set(60, 90, 35).normalize().multiplyScalar(dist);
+    sp.scale.set(size, size, 1);
+    world.add(sp);
+  }
   // Soft billboard clouds (round-5): canvas-painted puff sprites that
   // drift slowly across the sky (userData.update wraps them around).
   const cloudTex = (() => {
@@ -78,28 +169,31 @@ export function buildWorld(scene, quality) {
     }
     const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
   })();
-  const cloudMat = new THREE.SpriteMaterial({ map: cloudTex, transparent: true, opacity: 0.85, depthWrite: false, fog: false });
   const clouds = [];
-  for (let i = 0; i < 10; i++) {
-    const s = new THREE.Sprite(cloudMat);
+  for (let i = 0; i < 14; i++) { // round-17: more clouds, wider height band, per-cloud opacity (own material each)
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: cloudTex, transparent: true, opacity: 0.5 + Math.random() * 0.4, depthWrite: false, fog: false }));
     const w = 48 + Math.random() * 40;
     s.scale.set(w, w * 0.36, 1);
-    s.position.set((Math.random() - .5) * 400, 58 + Math.random() * 30, (Math.random() - .5) * 400);
+    s.position.set((Math.random() - .5) * 400, 42 + Math.random() * 58, (Math.random() - .5) * 400);
     s.userData.bx = s.position.x; s.userData.sp = 0.5 + Math.random() * 0.8; // drift speed (units/s)
     world.add(s); clouds.push(s);
   }
   world.userData.clouds = clouds;
 
   // Ground: asphalt-ish with slightly reflective sheen plane + grass margins
-  const asphaltTex = noiseTexture('#787f88', ['#646a72', '#8b929b', '#585e66', '#99a0a9']); asphaltTex.repeat.set(26, 26);
+  const asphaltTex = noiseTexture('#787f88', ['#646a72', '#8b929b', '#585e66', '#99a0a9'], 2600, 256, true); asphaltTex.repeat.set(26, 26); asphaltTex.anisotropy = 8;
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(420, 420), new THREE.MeshStandardMaterial({ color: 0xe9edf2, map: asphaltTex, roughness: 0.92, metalness: 0.0 }));
   ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; world.add(ground);
   const grassTex = noiseTexture('#4d7a44', ['#3e6536', '#5d8c50', '#699c58']); grassTex.repeat.set(30, 30);
   const grass = new THREE.Mesh(new THREE.PlaneGeometry(420, 420), new THREE.MeshToonMaterial({ color: 0xd8e6d0, map: grassTex, gradientMap: _grad }));
   grass.rotation.x = -Math.PI / 2; grass.position.y = -0.03; world.add(grass);
-  // Streets grid (lighter asphalt strips + pale sidewalks + center lines)
-  const roadMat = toon(0x565d66), lineMat = new THREE.MeshBasicMaterial({ color: 0xe8e8da });
-  const walkMat = toon(0xa7adb5);
+  // Streets grid (round-17: textured asphalt — grain, wear, edge
+  // lines and center dashes are IN the texture now; the old loop's
+  // ~350 separate dash planes are gone, a straight draw-call saving)
+  const roadTex = roadTexture(); roadTex.repeat.set(26, 1);
+  const roadMat = new THREE.MeshToonMaterial({ color: 0x565d66, map: roadTex, gradientMap: _grad });
+  const walkTex = walkTexture(); walkTex.repeat.set(80, 1);
+  const walkMat = new THREE.MeshToonMaterial({ color: 0xa7adb5, map: walkTex, gradientMap: _grad });
   for (let i = -3; i <= 3; i++) {
     for (const rot of [0, 1]) {
       const road = new THREE.Mesh(new THREE.PlaneGeometry(200, 7), roadMat);
@@ -110,7 +204,6 @@ export function buildWorld(scene, quality) {
         walk.rotation.x = -Math.PI / 2; walk.rotation.z = rot ? Math.PI / 2 : 0;
         walk.position.set(rot ? i * 28 + sd * 4.25 : 0, 0.03, rot ? 0 : i * 28 + sd * 4.25); walk.receiveShadow = true; world.add(walk);
       }
-      for (let d = -95; d < 95; d += 8) { const l = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 0.35), lineMat); l.rotation.x = -Math.PI / 2; l.rotation.z = rot ? Math.PI / 2 : 0; l.position.set(rot ? i * 28 : d, 0.04, rot ? d : i * 28); world.add(l); }
     }
   }
   // River (west) with reflective-looking water + bridge
@@ -142,6 +235,22 @@ export function buildWorld(scene, quality) {
   const buildingFaces = []; // {x,z,d,h} south faces, for shop signs below
   const rooftops = []; // {x,z,w,d,h} flat-building roofs, for the round-15 props pass
   let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  // Round-17: per-building hue/lightness jitter so identical palette
+  // entries stop reading as clones. Uses its OWN seeded RNG — NOT the
+  // layout rnd() stream: consuming layout rolls here shifted every
+  // building in the city (caught by the sim proofs, which probe fixed
+  // coordinates). The layout must stay byte-stable.
+  let hueSeed = 987654321;
+  const hueRnd = () => (hueSeed = (hueSeed * 16807) % 2147483647) / 2147483647;
+  function varyHue(hex) {
+    const col = new THREE.Color(hex);
+    col.offsetHSL((hueRnd() - .5) * 0.035, (hueRnd() - .5) * 0.05, (hueRnd() - .5) * 0.06);
+    return col.getHex();
+  }
+  // Round-17 balconies: slab + railing boxes are COLLECTED here during
+  // the building loop and merged into two meshes after it (2 draw
+  // calls for every balcony in the city).
+  const balconySlabs = [], balconyRails = [];
   // Pitched-roof HOUSES (round-8): Japanese residential Mikado City — a
   // house is a low box + two sloped roof slabs + triangle gables, in a few
   // body/roof color variants. Collider height = ridge height, footprint =
@@ -150,7 +259,7 @@ export function buildWorld(scene, quality) {
   const houseRoofs = [0x3d4654, 0x7a4636, 0x35504e, 0x54443a];
   function buildHouse(cx, cz, w, d) {
     const wallH = 4.3 + rnd() * 0.7, bw = w * 0.82, bd = d * 0.82;
-    const bodyC = houseBodies[(rnd() * houseBodies.length) | 0], roofC = houseRoofs[(rnd() * houseRoofs.length) | 0];
+    const bodyC = varyHue(houseBodies[(rnd() * houseBodies.length) | 0]), roofC = houseRoofs[(rnd() * houseRoofs.length) | 0];
     box(bw, wallH, bd, bodyC, cx, wallH / 2, cz, world);
     const rise = 2.4 + rnd() * 0.5, run = bd / 2 + 0.55;
     const slabLen = Math.hypot(run, rise), ang = Math.atan2(rise, run);
@@ -170,9 +279,12 @@ export function buildWorld(scene, quality) {
     const cx = gx * 28 + (rnd() - .5) * 4, cz = gz * 28 + (rnd() - .5) * 4;
     const w = 11 + rnd() * 6, d = 11 + rnd() * 6, h = 8 + rnd() * 22;
     if (rnd() > 0.55 && h < 20) { buildHouse(cx, cz, w, d); continue; } // residential blocks become houses
-    const b = box(w, h, d, palette[(rnd() * palette.length) | 0], cx, h / 2, cz, world);
+    const b = box(w, h, d, varyHue(palette[(rnd() * palette.length) | 0]), cx, h / 2, cz, world);
     box(w + 0.5, 0.6, d + 0.5, 0x707880, cx, h + 0.3, cz, world); // roof lip
     if (rnd() > 0.45) box(2.4, 1.4, 2.4, 0x889098, cx + (rnd() - .5) * w * .5, h + 1.2, cz, world); // rooftop unit
+    // (Balconies are generated AFTER this loop from rooftops[] with a
+    // dedicated RNG — rolling for them here would shift the layout
+    // stream; see the balcony block below.)
     const rows = Math.min(7, (h / 3.4) | 0);
     for (let r = 0; r < rows; r++) for (let cIdx = 0; cIdx < 3; cIdx++) {
       const roll = rnd();
@@ -183,6 +295,29 @@ export function buildWorld(scene, quality) {
     buildingFaces.push({ x: cx, z: cz + d / 2, w, h });
     rooftops.push({ x: cx, z: cz, w, d, h });
     void b;
+  }
+  // Round-17 balconies: south faces of taller flat blocks, generated
+  // from rooftops[] with a DEDICATED rng (layout stream untouched),
+  // merged into two meshes total.
+  {
+    let bSeed = 13579;
+    const brnd = () => (bSeed = (bSeed * 16807) % 2147483647) / 2147483647;
+    for (const r of rooftops) {
+      if (r.h < 11 || brnd() < 0.45) continue;
+      const levels = r.h >= 17 && brnd() > 0.5 ? [5.6, 8.8] : [5.6 + brnd() * 2.4];
+      for (const ly of levels) {
+        const bx2 = r.x + (brnd() - .5) * r.w * 0.44, bz2 = r.z + r.d / 2;
+        balconySlabs.push([1.9, 0.12, 0.72, bx2, ly, bz2 + 0.36]);
+        balconyRails.push([1.9, 0.05, 0.05, bx2, ly + 0.55, bz2 + 0.70]);
+        balconyRails.push([0.05, 0.05, 0.72, bx2 - 0.93, ly + 0.55, bz2 + 0.36]);
+        balconyRails.push([0.05, 0.05, 0.72, bx2 + 0.93, ly + 0.55, bz2 + 0.36]);
+        for (const px of [-0.9, -0.3, 0.3, 0.9]) balconyRails.push([0.045, 0.55, 0.045, bx2 + px, ly + 0.28, bz2 + 0.70]);
+      }
+    }
+    if (balconySlabs.length) {
+      world.add(mergedBoxes(balconySlabs, toon(0x8f979e), true));
+      world.add(mergedBoxes(balconyRails, toon(0x3f464e)));
+    }
   }
   // Round-15 rooftop dressing (VISUAL ONLY — colliders unchanged, and
   // a separate seeded RNG so the layout sequence above is untouched):
@@ -206,7 +341,9 @@ export function buildWorld(scene, quality) {
     }
   }
   // Shop signs on a handful of south faces (canvas-texture billboards)
-  const signTexts = [['三門市', '#1c4d7a'], ['BORDER', '#0d2f4a'], ['カフェ', '#6b4226'], ['書店', '#33523a'], ['ラーメン', '#7a2e22'], ['コンビニ', '#1f6b4a'], ['病院', '#5a6270'], ['駅前通り', '#444c66']];
+  // Round-17: the list grows — 薬局 / 本屋 / カラオケ / 銀行 join, so more
+  // faces carry a readable storefront sign.
+  const signTexts = [['三門市', '#1c4d7a'], ['BORDER', '#0d2f4a'], ['カフェ', '#6b4226'], ['書店', '#33523a'], ['ラーメン', '#7a2e22'], ['コンビニ', '#1f6b4a'], ['病院', '#5a6270'], ['駅前通り', '#444c66'], ['薬局', '#7a4a8c'], ['本屋', '#274b63'], ['カラオケ', '#8c2e4a'], ['銀行', '#3a4a6b']];
   function signTexture(text, bg) {
     const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64;
     const c = cv.getContext('2d'); c.fillStyle = bg; c.fillRect(0, 0, 256, 64);
@@ -230,6 +367,16 @@ export function buildWorld(scene, quality) {
       stripe.position.set(ox + (rot ? 0 : s * 1.5), 0.045, oz + (rot ? s * 1.5 : 0)); world.add(stripe);
     }
   }
+  // Round-17 plaza paving: stone tiles under the fountain plaza and
+  // on the HQ forecourt (one shared texture/material, two planes).
+  {
+    const pTex = plazaTexture(); pTex.repeat.set(3, 3);
+    const pMat = new THREE.MeshToonMaterial({ color: 0xd6dade, map: pTex, gradientMap: _grad });
+    const plaza = new THREE.Mesh(new THREE.PlaneGeometry(15, 15), pMat);
+    plaza.rotation.x = -Math.PI / 2; plaza.position.set(11.5, 0.04, 11.5); plaza.receiveShadow = true; world.add(plaza);
+    const hqFore = new THREE.Mesh(new THREE.PlaneGeometry(17, 7.5), pMat);
+    hqFore.rotation.x = -Math.PI / 2; hqFore.position.set(0, 0.04, -61.5); hqFore.receiveShadow = true; world.add(hqFore);
+  }
   // Plaza fountain (SE quadrant of the central block) + benches + vending machines
   const fbase = new THREE.Mesh(new THREE.CylinderGeometry(3, 3.3, 0.6, 18), toon(0x9aa4ae)); fbase.position.set(12, 0.3, 12); fbase.castShadow = true; world.add(fbase);
   const fwater = new THREE.Mesh(new THREE.CircleGeometry(2.7, 18), new THREE.MeshStandardMaterial({ color: 0x3f8fc2, roughness: 0.15, metalness: 0.5, transparent: true, opacity: 0.9 }));
@@ -243,10 +390,28 @@ export function buildWorld(scene, quality) {
     box(1.9, 0.1, 0.5, 0x7a5a3a, 0, 0.48, 0, bench, false); box(1.9, 0.5, 0.09, 0x7a5a3a, 0, 0.85, -0.24, bench, false);
     box(0.09, 0.48, 0.45, 0x3c4148, -0.8, 0.24, 0, bench, false); box(0.09, 0.48, 0.45, 0x3c4148, 0.8, 0.24, 0, bench, false);
   }
-  for (const [vx, vz, col] of [[4, 22.5, 0x53d9ff], [-4.5, -22, 0xff6a5c], [22, -4.5, 0xffd94d], [-22.5, 5, 0x53d9ff]]) {
-    box(1.05, 2, 0.75, 0x39424e, vx, 1, vz, world);
-    const front = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 1.5), new THREE.MeshBasicMaterial({ color: col }));
-    front.position.set(vx, 1.05, vz + 0.39); world.add(front);
+  // Vending machines (round-17: 8 machines, merged into 4 draw calls —
+  // one body mesh + one emissive-front mesh per front color). Every
+  // spot was probed against the real collider set (clearance to the
+  // nearest collider in brackets): the round-8 originals turned out
+  // to sit half-buried in the block-(1,0) building face (face x=22.03
+  // vs machine center x=22), so the east pair moved out to x=21.
+  {
+    const spots = [
+      [4, 19.0, 0x53d9ff], [-4, 19.0, 0xff6a5c], // [3.5m] [3.6m] north block face
+      [21, -4.2, 0xffd94d], [21, -2.8, 0x53d9ff], // [1.0m] [1.0m] east face pair
+      [5.6, 12, 0xff6a5c], [-5.6, -12, 0xffd94d], // [1.8m] [1.8m] central street
+      [7.6, -22.5, 0x53d9ff], [-21, -1.4, 0xff6a5c], // [2.7m] [1.35m] south / west
+    ];
+    world.add(mergedBoxes(spots.map(([vx, vz]) => [1.05, 2, 0.75, vx, 1, vz]), toon(0x39424e), true));
+    const byColor = new Map();
+    for (const [vx, vz, col] of spots) { if (!byColor.has(col)) byColor.set(col, []); byColor.get(col).push([vx, vz]); }
+    for (const [col, list] of byColor) {
+      const geos = list.map(([vx, vz]) => { const g = new THREE.PlaneGeometry(0.8, 1.5); g.translate(vx, 1.05, vz + 0.39); return g; });
+      const fronts = new THREE.Mesh(mergeGeometries(geos), new THREE.MeshBasicMaterial({ color: col }));
+      world.add(fronts);
+      for (const g of geos) g.dispose();
+    }
   }
   // Border HQ (landmark, north): big base + tower + glowing emblem ring
   const hq = new THREE.Group(); hq.position.set(0, 0, -78); world.add(hq);
@@ -298,6 +463,50 @@ export function buildWorld(scene, quality) {
   for (let i = -3; i <= 3; i++) for (let j = -3; j <= 3; j++) {
     box(0.22, 4.6, 0.22, 0x444a50, i * 28 + 5, 2.3, j * 28 + 5, world, false);
     const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.32, 6, 6), lampMat); bulb.position.set(i * 28 + 5, 4.8, j * 28 + 5); world.add(bulb);
+  }
+  // Street props (round-17, merged): guardrails, planters, bus stops.
+  // All visual-only (low street furniture; no new colliders — the
+  // collider set stays exactly as verified). Guardrail + planter
+  // bodies merge into one mesh each.
+  {
+    const railBoxes = [];
+    const railSegX = (x0, x1, z) => { // segment along X at fixed z
+      railBoxes.push([x1 - x0, 0.07, 0.05, (x0 + x1) / 2, 0.78, z], [x1 - x0, 0.06, 0.04, (x0 + x1) / 2, 0.45, z]);
+      for (let px = x0 + 0.4; px < x1; px += 2.2) railBoxes.push([0.07, 0.8, 0.07, px, 0.4, z]);
+    };
+    const railSegZ = (z0, z1, x) => { // segment along Z at fixed x
+      railBoxes.push([0.05, 0.07, z1 - z0, x, 0.78, (z0 + z1) / 2], [0.04, 0.06, z1 - z0, x, 0.45, (z0 + z1) / 2]);
+      for (let pz = z0 + 0.4; pz < z1; pz += 2.2) railBoxes.push([0.07, 0.8, 0.07, x, 0.4, pz]);
+    };
+    railSegX(5, 18, 3.9); railSegZ(5, 18, 3.9); // fountain-plaza corner guard
+    railSegX(-8, -1.2, -57.4); railSegX(1.2, 8, -57.4); // HQ forecourt edge (gap at the street axis)
+    railSegZ(-56, -44, 5.2); railSegZ(-56, -44, -5.2); // HQ approach street
+    world.add(mergedBoxes(railBoxes, toon(0xb9c0c7)));
+    const planterSpots = [[5.2, 5.2], [18.6, 5.2], [5.2, 18.6], [18.6, 18.6], [8.6, -58.4], [-10.5, -58.4]]; // HQ-west spot probed: 2.4m clearance (the -8.6 spot clipped a parked-car collider)
+    world.add(mergedBoxes(planterSpots.map(([px, pz]) => [1.7, 0.55, 0.7, px, 0.28, pz]), toon(0x9aa0a4), true));
+    world.add(mergedBoxes(planterSpots.map(([px, pz]) => [1.5, 0.34, 0.54, px, 0.68, pz]), toon(0x3f7040)));
+    // Bus stops: pole + roof (merged) and a shared two-sided sign.
+    const busTex = (() => {
+      const cv = document.createElement('canvas'); cv.width = 128; cv.height = 160;
+      const c = cv.getContext('2d');
+      c.fillStyle = '#f2f4f6'; c.fillRect(0, 0, 128, 160);
+      c.fillStyle = '#1c4d7a'; c.fillRect(0, 0, 128, 52);
+      c.fillStyle = '#fff'; c.font = '900 30px sans-serif'; c.textAlign = 'center'; c.fillText('バス停', 64, 38);
+      c.fillStyle = '#22303c'; c.font = '700 19px sans-serif'; c.fillText('三門市バス', 64, 84);
+      c.font = '600 15px sans-serif'; c.fillStyle = '#5a6672'; c.fillText('駅前・本部前', 64, 110);
+      c.fillStyle = '#1c4d7a'; c.fillRect(14, 128, 100, 5);
+      const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
+    })();
+    const poleGeos = [], signGeos = [];
+    for (const [bx2, bz2, ry] of [[10.8, -5.15, 0], [-10.8, 5.15, Math.PI]]) {
+      const pole = new THREE.CylinderGeometry(0.05, 0.05, 2.7, 8); pole.translate(bx2, 1.35, bz2); poleGeos.push(pole);
+      const roof = new THREE.BoxGeometry(1.25, 0.05, 0.55); if (ry) roof.rotateY(ry); roof.translate(bx2, 2.72, bz2); poleGeos.push(roof);
+      const sign = new THREE.PlaneGeometry(0.95, 1.15); if (ry) sign.rotateY(ry); sign.translate(bx2, 2.05, bz2); signGeos.push(sign);
+    }
+    const poles = new THREE.Mesh(mergeGeometries(poleGeos), toon(0x4c545c)); world.add(poles);
+    const signs = new THREE.Mesh(mergeGeometries(signGeos), new THREE.MeshBasicMaterial({ map: busTex, side: THREE.DoubleSide }));
+    world.add(signs);
+    for (const g of [...poleGeos, ...signGeos]) g.dispose();
   }
   // Utility poles + sagging power lines (round-8): the classic Japanese
   // residential streetscape. Poles line both sides of the central street;
